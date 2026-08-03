@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Northstar — personal finance, made clear</title>
+    <meta name="theme-color" content="#1c644f" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&family=Fraunces:opsz,wght@9..144,500;9..144,600&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="auth.css" />
+    <style>.form-area{flex-wrap:wrap}.form-area #accountFields{width:100%;display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.form-area #accountFields label{font-size:11px;color:#71807a}.form-area #accountFields input{width:100%;display:block;margin-top:5px;border:1px solid #cbd4ce;border-radius:6px;padding:9px;font:14px "DM Sans"}.form-area #accountFields[hidden]{display:none}.empty-accounts{font-size:12px;color:#71807a;margin:18px 0 8px}@media(max-width:700px){.form-area #accountFields{grid-template-columns:1fr}}</style>
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar" aria-label="Main navigation">
+        <a class="brand" href="#"><span class="brand-mark">N</span><span>northstar</span></a>
+        <nav class="nav-links">
+          <a class="active" href="#overview"><span>⌂</span> Overview</a>
+          <a href="#money"><span>◫</span> Money</a>
+          <a href="#investments"><span>↗</span> Investments</a>
+          <a href="#spending"><span>◔</span> Spending</a>
+          <a href="#budget"><span>▤</span> Budget</a>
+          <a href="#recommendations"><span>✦</span> Opportunities <b>3</b></a>
+        </nav>
+        <div class="sidebar-bottom">
+          <button class="text-button">⌘ Search</button>
+          <button class="text-button" id="resetPassword" type="button">Reset password</button>
+          <button class="profile"><span class="avatar">SC</span><span><strong>Shivam</strong><small>Personal space</small></span><i>⌄</i></button>
+        </div>
+      </aside>
+
+      <main>
+        <header class="topbar">
+          <button class="mobile-menu" aria-label="Open menu">☰</button>
+          <div class="date-picker"><button>‹</button><span>August 2026</span><button>›</button></div>
+          <div class="top-actions"><button class="icon-button" aria-label="Notifications">♧<em></em></button><button class="add-button" id="openModal">＋ Add data</button></div>
+        </header>
+
+        <section class="page-content" id="overview">
+          <div class="eyebrow">YOUR FINANCIAL PICTURE</div>
+          <div class="title-row"><div><h1>Good morning, Shivam.</h1><p class="subtitle">Here’s a calm view of where your money stands.</p></div><span class="privacy-pill">● Private & encrypted</span></div>
+
+          <div class="attention-card">
+            <div class="attention-icon">!</div>
+            <div><strong>Make your picture complete</strong><p>We need a few details before we can calculate your monthly runway accurately.</p></div>
+            <button id="reviewDetails">Review 3 items <span>→</span></button>
+          </div>
+
+          <section class="metric-grid" aria-label="Financial overview">
+            <article class="metric-card primary"><div class="metric-label">Net worth <button class="info" title="Assets minus liabilities">i</button></div><div class="metric-number">€<span id="netWorth">48,260</span></div><div class="metric-foot positive">↑ 3.8% <span>since January</span></div><div class="sparkline"><svg viewBox="0 0 230 50" preserveAspectRatio="none"><path d="M0 46 C 15 40, 21 42, 31 34 S 55 42, 65 30 S 87 34, 100 22 S 116 27, 126 20 S 145 22, 153 12 S 172 18, 184 9 S 209 10, 230 2" fill="none" stroke="currentColor" stroke-width="2.2"/></svg></div></article>
+            <article class="metric-card"><div class="metric-label">Cash & equivalents</div><div class="metric-number">€<span id="cashTotal">14,810</span></div><div class="metric-foot" id="cashAccountSummary">Across 3 accounts</div><div class="mini-bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></article>
+            <article class="metric-card"><div class="metric-label">Invested</div><div class="metric-number">€<span id="investedTotal">33,450</span></div><div class="metric-foot positive">↑ 5.1% <span>all-time return</span></div><div class="allocation"><span style="--w:61"></span><span style="--w:26"></span><span style="--w:13"></span></div><div class="allocation-label"><i>Stocks</i><i>Funds</i><i>Cash</i></div></article>
+            <article class="metric-card"><div class="metric-label">This month</div><div class="metric-number">€<span id="monthlySpend">2,124</span></div><div class="metric-foot"><strong>€676</strong> left in plan</div><div class="progress"><span style="width:76%"></span></div></article>
+          </section>
+
+          <section class="content-grid">
+            <article class="panel upcoming-panel" id="money">
+              <div class="panel-header"><div><h2>Money coming up</h2><p>Next 14 days</p></div><button class="more">View calendar →</button></div>
+              <div class="timeline">
+                <div class="timeline-item"><div class="day"><b>05</b><span>AUG</span></div><div class="item-icon purple">⌂</div><div class="item-copy"><strong>Rent</strong><span>Fixed home cost</span></div><strong class="amount">−€1,120</strong></div>
+                <div class="timeline-item"><div class="day"><b>07</b><span>AUG</span></div><div class="item-icon green">↗</div><div class="item-copy"><strong>Salary</strong><span>Expected income</span></div><strong class="amount income">+€3,850</strong></div>
+                <div class="timeline-item"><div class="day"><b>09</b><span>AUG</span></div><div class="item-icon orange">♡</div><div class="item-copy"><strong>Child maintenance</strong><span>Family support</span></div><strong class="amount">−€420</strong></div>
+                <div class="timeline-item incomplete"><div class="day"><b>12</b><span>AUG</span></div><div class="item-icon beige">?</div><div class="item-copy"><strong>Phone plan</strong><span>Amount needs confirming</span></div><button class="fix-button" data-modal="phone">Add amount</button></div>
+              </div>
+            </article>
+
+            <article class="panel cash-panel" id="investments">
+              <div class="panel-header"><div><h2>Your bank accounts</h2><p>Add each account separately to see your full cash position.</p></div><button class="more" id="manageAccounts">Manage accounts →</button></div>
+              <div class="earnings"><div><span>Potential interest this year</span><strong>€271.94</strong></div><span class="rate-badge">Weighted rate 1.84%</span></div>
+              <div id="accountsList" aria-live="polite"></div>
+              <div class="source-note">Rates last checked 2 Aug 2026 · <button>View evidence</button></div>
+            </article>
+          </section>
+
+          <section class="section-heading" id="recommendations"><div><h2>Worth a look</h2><p>Ideas are never applied automatically. Review the evidence first.</p></div><button class="more">See all opportunities →</button></section>
+          <section class="recommendation-grid">
+            <article class="recommendation"><div class="rec-top"><span class="rec-icon savings">↓</span><span class="confidence">HIGH CONFIDENCE</span></div><h3>Put idle cash to work</h3><p>Moving €4,000 from your current account to your highest-rate account could earn an estimated <strong>€90 more this year.</strong></p><div class="evidence"><span>▣</span> Based on account balances & confirmed rates <button>Review proof →</button></div></article>
+            <article class="recommendation"><div class="rec-top"><span class="rec-icon invest">↗</span><span class="confidence medium">NEEDS YOUR INPUT</span></div><h3>Check your UK ISA allowance</h3><p>To assess whether using more of your ISA allowance suits your goals, we need your current tax-year contributions.</p><div class="evidence"><span>?</span> One question remaining <button class="ask-button">Answer now →</button></div></article>
+            <article class="recommendation"><div class="rec-top"><span class="rec-icon spend">✦</span><span class="confidence">HIGH CONFIDENCE</span></div><h3>Streaming costs have crept up</h3><p>Your entertainment subscriptions total <strong>€52.97/month.</strong> We found one overlapping service to review.</p><div class="evidence"><span>▣</span> 3 active services identified <button>Compare services →</button></div></article>
+          </section>
+
+          <section class="spending-section" id="spending"><span id="budget" class="anchor-target" aria-hidden="true"></span><div class="panel-header"><div><h2>August spending</h2><p>€2,124 of €2,800 planned</p></div><button class="more">Open spending →</button></div><div class="spending-content"><div class="donut" aria-label="Spending chart"><div><strong>€2,124</strong><span>spent</span></div></div><div class="category-list"><div><span class="category-dot home"></span><span>Home & bills</span><strong>€1,302</strong><small>61%</small></div><div><span class="category-dot family"></span><span>Family</span><strong>€420</strong><small>20%</small></div><div><span class="category-dot living"></span><span>Living & eating out</span><strong>€274</strong><small>13%</small></div><div><span class="category-dot self"></span><span>Personal & apartment</span><strong>€128</strong><small>6%</small></div></div></div></section>
+        </section>
+      </main>
+    </div>
+
+    <div class="modal-backdrop" id="modal" aria-hidden="true"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle"><button class="close" id="closeModal" aria-label="Close">×</button><div class="modal-icon">＋</div><p class="eyebrow">ADD TO YOUR PICTURE</p><h2 id="modalTitle">What would you like to add?</h2><p class="modal-intro">Every detail is saved privately. We’ll ask only for what is needed to make the calculation clear.</p><div class="add-options"><button data-choice="Bank account"><span>◫</span><strong>Bank account</strong><small>Balance, interest rate & terms</small></button><button data-choice="Investment"><span>↗</span><strong>Investment</strong><small>Shares, fund, ISA or pension</small></button><button data-choice="Bill or subscription"><span>▤</span><strong>Bill or subscription</strong><small>Amount, due date & frequency</small></button><button data-choice="One-off transaction"><span>＋</span><strong>One-off transaction</strong><small>Income, expense or transfer</small></button></div><div class="form-area" id="formArea"><div id="accountFields" hidden><label>Account name <input id="accountName" type="text" maxlength="100" placeholder="e.g. Everyday account" /></label><label>Bank or provider <input id="accountInstitution" type="text" maxlength="100" placeholder="e.g. ING" /></label><label>Interest rate (optional) <input id="accountRate" type="number" min="0" max="100" step="0.01" placeholder="e.g. 1.50" /></label></div><label id="formLabel">Amount <input id="formInput" type="number" min="0" step="0.01" placeholder="0.00" /></label><button class="save-button" id="saveItem">Save detail</button></div></section></div>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>
