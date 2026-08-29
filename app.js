@@ -925,20 +925,24 @@ function toNumber(v) {
 }
 
 function toIsoDate(v) {
-  const s = String(v || '').trim();
-  let m = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
-  if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
-  m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
-  if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
-  m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2})$/);
-  if (m) return `20${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
-  m = s.match(/^(\d{4})(\d{2})(\d{2})$/);
-  if (m) return `${m[1]}-${m[2]}-${m[3]}`;
-  const months = { jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06', jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12' };
-  m = s.match(/^(\d{1,2})[.\s-]([a-zA-Z]{3,9})[.\s-](\d{2,4})$/);
-  if (m) {
-    const mo = months[String(m[2]).toLowerCase().slice(0, 3)];
-    if (mo) return `${m[3].length === 2 ? '20' + m[3] : m[3]}-${mo}-${m[1].padStart(2, '0')}`;
+  const s0 = String(v || '').trim();
+  if (!s0) return null;
+  const dateTok = s0.split(/[\sT]/)[0];
+  for (const s of dateTok && dateTok !== s0 ? [s0, dateTok] : [s0]) {
+    let m = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
+    if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+    m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
+    if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+    m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2})$/);
+    if (m) return `20${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+    m = s.match(/^(\d{4})(\d{2})(\d{2})$/);
+    if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+    const months = { jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06', jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12' };
+    m = s.match(/^(\d{1,2})[.\s-]([a-zA-Z]{3,9})[.\s-](\d{2,4})$/);
+    if (m) {
+      const mo = months[String(m[2]).toLowerCase().slice(0, 3)];
+      if (mo) return `${m[3].length === 2 ? '20' + m[3] : m[3]}-${mo}-${m[1].padStart(2, '0')}`;
+    }
   }
   return null;
 }
@@ -948,7 +952,7 @@ function csvIndexes(headers) {
   const find = re => cols.findIndex(c => re.test(c));
   return {
     cols,
-    dateCol: find(/^(datum|transactiedatum|valutadatum|date|transaction date|posted|book(ing)? date)$/),
+    dateCol: find(/^(datum|transactiedatum|valutadatum|date|transaction date|posted|book(ing)? date|date of posting)(\s*\(.*\))?$/),
     descCol: find(/^(omschrijving|beschrijving|naam \/ omschrijving|description|transaction description|narration|payee|naam|tegenpartij|counter party|counterparty|details|reference|ref|name)$/),
     amountCol: find(/^(bedrag|amount|value)(\s*\(.*\))?$/),
     debitCol: find(/^(debit|debit amount|af|af bedrag)$/),
