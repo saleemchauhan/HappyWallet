@@ -23,6 +23,7 @@ const toast = message => {
 };
 
 const DB = { accounts: [], investments: [], recurring: [], transfers: [] };
+let investmentPerfAvailable = false;
 const FX = { eurPerGbp: 1.132, gbpPerEur: 0.8834, usdPerGbp: 1.28, gbpPerUsd: 0.7813, date: null, live: false };
 const horizon = 30;
 const projectMonths = 3;
@@ -103,7 +104,19 @@ async function getRate(src, dst) {
 async function fetchAll() {
   const q = async (table, cols, order) => { const { data, error } = await supabase.from(table).select(cols).order(order); if (error) toast(`Could not load ${table}: ${error.message}`); return data || []; };
   DB.accounts = await q('accounts', 'id,name,institution,balance,country,currency,annual_interest_rate,rate_type,interest_payout_frequency,verification_status,created_at', 'created_at');
-  DB.investments = await q('investments', 'id,name,provider,market,currency,current_value,account_type,div_yield,verification_status,created_at', 'created_at');
+  const invCols = 'id,name,provider,market,currency,current_value,purchase_value,purchase_date,account_type,div_yield,verification_status,created_at';
+  const baseInvCols = 'id,name,provider,market,currency,current_value,account_type,div_yield,verification_status,created_at';
+  const invRes = await supabase.from('investments').select(invCols).order('created_at');
+  if (invRes.error && /purchase_value|purchase_date/.test(invRes.error.message)) {
+    investmentPerfAvailable = false;
+    const fallback = await supabase.from('investments').select(baseInvCols).order('created_at');
+    if (fallback.error) toast(`Could not load investments: ${fallback.error.message}`);
+    DB.investments = fallback.data || [];
+  } else {
+    investmentPerfAvailable = !invRes.error;
+    if (invRes.error) toast(`Could not load investments: ${invRes.error.message}`);
+    DB.investments = invRes.data || [];
+  }
   DB.recurring = await q('recurring', 'id,name,kind,amount,currency,frequency,day_of_month,next_due_date,account_id,active,notes,created_at', 'created_at');
   DB.transfers = await q('transfers', 'id,from_account_id,to_account_id,amount,currency,fx_rate,transferred_on,notes', 'transferred_on');
   DB.valuations = await q('valuations', 'id,entity_type,entity_id,value,recorded_on,created_at', 'recorded_on');
@@ -115,6 +128,21 @@ function latestValuation(type, id) {
     .filter(v => v.entity_type === type && v.entity_id === id)
     .sort((a, b) => a.recorded_on < b.recorded_on ? -1 : a.recorded_on > b.recorded_on ? 1 : a.created_at < b.created_at ? -1 : 1);
   return list[list.length - 1] || null;
+}
+
+function investmentGain(inv) {
+  const cost = Number(inv.purchase_value);
+  if (!Number.isFinite(cost) || cost <= 0) return { has: false };
+  const gain = Number(inv.current_value) - cost;
+  return { has: true, gain, pct: (gain / cost) * 100 };
+}
+
+function gainHtml(inv) {
+  const g = investmentGain(inv);
+  if (!g.has) return '';
+  const cls = g.gain >= 0 ? 'pos' : 'neg';
+  const arrow = g.gain >= 0 ? '↗' : '↘';
+  return `<span class="inv-gain ${cls}">${arrow} ${fmt(Math.abs(g.gain), inv.currency, 0)} (${g.pct >= 0 ? '+' : ''}${g.pct.toFixed(1)}%)</span>`;
 }
 
 async function recordValuation(type, entityId, value, recordedOn) {
@@ -300,7 +328,12 @@ function renderOverview() {
   $('netWorthTotal').hidden = !currencies.size;
   if (currencies.size) {
     const deltaHtml = prevSnapshot ? `<span class="net-delta ${netWorthDelta >= 0 ? 'positive' : 'negative'}">${netWorthDelta >= 0 ? '↑' : '↓'} ${fmt(Math.abs(netWorthDelta), 'GBP', 0)} (${Math.abs(netWorthDeltaPct).toFixed(1)}%) vs last month</span>` : '';
-    $('netWorthTotal').innerHTML = `<div class="net-label">Total net worth <span class="net-conv">converted to £ using ${FX.live ? `ECB rates · ${FX.date}` : 'cached rates (offline)'}</span></div><div class="net-value">${fmt(gbpTotal, 'GBP', 0)}${deltaHtml}</div>`;
+    const perf = DB.investments.filter(i => i.verification_status === 'verified' && Number(i.purchase_value) > 0);
+    const retGbp = perf.reduce((s, i) => s + toGbp(Number(i.current_value) - Number(i.purchase_value), i.currency), 0);
+    const costGbp = perf.reduce((s, i) => s + toGbp(Number(i.purchase_value), i.currency), 0);
+    const retPct = costGbp > 0 ? (retGbp / costGbp) * 100 : 0;
+    const retHtml = perf.length ? `<div class="net-return ${retGbp >= 0 ? 'pos' : 'neg'}">Invested growth (cost basis): ${retGbp >= 0 ? '↗' : '↘'} ${fmt(Math.abs(retGbp), 'GBP', 0)} (${retPct >= 0 ? '+' : ''}${retPct.toFixed(1)}%) all-time</div>` : '';
+    $('netWorthTotal').innerHTML = `<div class="net-label">Total net worth <span class="net-conv">converted to £ using ${FX.live ? `ECB rates · ${FX.date}` : 'cached rates (offline)'}</span></div><div class="net-value">${fmt(gbpTotal, 'GBP', 0)}${deltaHtml}</div>${retHtml}`;
   }
   
   saveSnapshot(currentSnapshot);
@@ -387,7 +420,7 @@ function renderProvidersList() {
       const strong = document.createElement('strong'); strong.textContent = i.name;
       const small = document.createElement('small'); small.textContent = `${i.account_type === 'pension' ? 'Pension' : 'Investment'} · ${i.market || '—'}${i.verification_status === 'draft' ? ' · Needs review' : ''}`;
       copy.append(strong, small);
-      const bal = document.createElement('span'); bal.className = 'm-balance'; bal.textContent = fmt(i.current_value, i.currency);
+      const bal = document.createElement('span'); bal.className = 'm-balance'; bal.innerHTML = `${fmt(i.current_value, i.currency)}${gainHtml(i)}`;
       r.append(copy, bal);
       inner.append(r);
     });
@@ -712,7 +745,7 @@ function renderManageGrouped(containerId, rows) {
       const lv = latestValuation('investment', i.id);
       small.textContent = [i.market || '—', i.currency, i.div_yield != null ? `yield ${Number(i.div_yield).toFixed(2)}%` : null, lv ? `updated ${lv.recorded_on}` : null].filter(Boolean).join(' · ');
       copy.append(strong, small);
-      const bal = document.createElement('span'); bal.className = 'm-balance'; bal.textContent = fmt(i.current_value, i.currency);
+      const bal = document.createElement('span'); bal.className = 'm-balance'; bal.innerHTML = `${fmt(i.current_value, i.currency)}${gainHtml(i)}`;
       const actions = document.createElement('div'); actions.className = 'm-actions';
       const ed = document.createElement('button'); ed.textContent = 'Edit'; ed.onclick = () => openInvestmentModal(i);
       actions.append(ed);
@@ -931,6 +964,10 @@ function openInvestmentModal(inv = null) {
   $('iValue').value = inv ? inv.current_value : '';
   $('iValueDate').value = todayISO();
   $('iDivYield').value = inv ? (inv.div_yield ?? '') : '';
+  $('iPurchaseValue').value = inv && inv.purchase_value != null ? inv.purchase_value : '';
+  $('iPurchaseDate').value = inv ? (inv.purchase_date || '') : '';
+  $('lInvPurchaseValue').hidden = !investmentPerfAvailable;
+  $('lInvPurchaseDate').hidden = !investmentPerfAvailable;
   openModal('investmentModal');
 }
 
@@ -1019,6 +1056,10 @@ async function saveInvestment() {
   if (!Number.isFinite(value) || value < 0) return $('iValue').focus();
   const isPension = editing.row ? editing.row.account_type === 'pension' : modalAddKind === 'pension';
   const dy = $('iDivYield').value;
+  const pv = $('iPurchaseValue').value;
+  const pd = $('iPurchaseDate').value;
+  const wantsPurchase = pv !== '' || pd !== '';
+  if (wantsPurchase && !investmentPerfAvailable) return toast('Purchase tracking needs the migration — run supabase/investment-performance.sql first.');
   const payload = {
     name,
     provider: provider || null,
@@ -1027,7 +1068,8 @@ async function saveInvestment() {
     current_value: value,
     account_type: isPension ? 'pension' : 'investment',
     div_yield: dy === '' ? null : Number(dy),
-    verification_status: 'draft'
+    verification_status: 'draft',
+    ...(investmentPerfAvailable ? { purchase_value: pv === '' ? null : Number(pv), purchase_date: pd === '' ? null : pd } : null)
   };
   const result = editing.id
     ? await supabase.from('investments').update(payload).eq('id', editing.id).select()

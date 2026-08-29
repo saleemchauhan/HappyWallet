@@ -256,6 +256,14 @@
 .more-card h3{font:600 16px Fraunces,serif;margin:0 0 4px;color:#22302c}
 .more-card p{font-size:12px;color:#71807a;margin:0;line-height:1.5}
 
+/* -------- investment performance -------- */
+.m-balance .inv-gain{display:block;font:500 11px "DM Sans";margin-top:3px;white-space:nowrap}
+.inv-gain.pos{color:#1c7a53}
+.inv-gain.neg{color:#a4492f}
+.net-return{font:500 12px "DM Sans";color:#dceee5;margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,.16)}
+.net-return.pos{color:#a5dfbb}
+.net-return.neg{color:#f3c9b9}
+
 @media(max-width:700px){
   .spending-card{width:100%}
   .category-row{gap:10px}

@@ -47,6 +47,8 @@ create table if not exists public.investments (
   currency char(3) not null default 'EUR' check (currency in ('EUR','GBP','USD')),
   account_type text check (account_type in ('investment','pension')),
   div_yield numeric(6,4) check (div_yield >= 0),
+  purchase_value numeric(14,2) check (purchase_value is null or purchase_value >= 0),
+  purchase_date date,
   verification_status public.verification_status not null default 'draft',
   evidence_url text,
   created_at timestamptz not null default now(),
@@ -55,6 +57,8 @@ create table if not exists public.investments (
 -- upgrade path for an existing v0 investments table
 alter table public.investments add column if not exists provider text;
 alter table public.investments add column if not exists div_yield numeric(6,4) check (div_yield >= 0);
+alter table public.investments add column if not exists purchase_value numeric(14,2) check (purchase_value is null or purchase_value >= 0);
+alter table public.investments add column if not exists purchase_date date;
 
 -- ---------------------------------------------------------------------------
 -- recurring: salary, direct debits, standing orders, planned payments

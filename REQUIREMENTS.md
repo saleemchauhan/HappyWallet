@@ -132,7 +132,7 @@ supabase secrets set OPENAI_MODEL=…                # optional; default gpt-4o-
 | Table | Purpose | Key fields |
 |---|---|---|
 | `accounts` | Bank accounts | name, institution, balance, country, currency, annual_interest_rate, rate_type, interest_payout_frequency (daily / monthly / yearly / none), verification_status |
-| `investments` | General investments / pensions | name, **provider** (platform or pension provider), current_value, currency, market, **div_yield** (%, informational — e.g. 4.5), account_type (`investment` / `pension`), verification_status |
+| `investments` | General investments / pensions | name, **provider** (platform or pension provider), current_value, currency, market, **div_yield** (%, informational — e.g. 4.5), **purchase_value** (cost basis, optional), **purchase_date** (optional), account_type (`investment` / `pension`), verification_status |
 | `recurring` | Planned cash movement | name, kind (`direct_debit` / `standing_order` / `planned_payment` / `salary`), amount, currency, account_id, active — every entry is **monthly** (day_of_month internal anchor, defaults to 1; no day/date entry in the UI) |
 | `transfers` | Internal transfers between own accounts | from_account_id, to_account_id, amount, currency, fx_rate (optional, when currencies differ), transferred_on, notes |
 | `valuations` | Value history for accounts & investments | entity_type (`account` / `investment`), entity_id, value, recorded_on (defaults to today), created_at |
