@@ -851,6 +851,7 @@ let histAccount = 'all';
 let histCategory = 'all';
 let histSel = new Set();
 let histBulkCat = '';
+let histBulkAcc = '';
 
 const normPayee = s => String(s || '').toLowerCase().trim().replace(/\s+/g, ' ').replace(/[.,'";:-]+$/g, '').trim();
 
@@ -1224,12 +1225,13 @@ function histRows() {
       type: t.transaction_type,
       currency: t.currency,
       category: t.category || 'uncategorised',
+      accountId: t.account_id,
       account: accName.get(t.account_id) || '—'
     }));
 }
 
 function histMatches(t) {
-  if (histAccount !== 'all' && t.account !== histAccount) return false;
+  if (histAccount !== 'all' && t.accountId !== histAccount) return false;
   if (histCategory !== 'all' && t.category !== histCategory) return false;
   if (histQ) {
     const hay = [t.name, t.date, t.category, t.account, t.amount.toFixed(2), t.type].join(' ').toLowerCase();
@@ -1260,6 +1262,7 @@ function renderStatementHistory() {
   if (catSel.value !== histCategory) { histCategory = 'all'; catSel.value = 'all'; }
 
   if ($('hBulkCat')) histBulkCat = $('hBulkCat').value;
+  if ($('hBulkAcc')) histBulkAcc = $('hBulkAcc').value;
   const arrow = k => (histSort.key === k ? (histSort.dir > 0 ? ' ▲' : ' ▼') : '');
   const sortBtn = (k, label) => `<button class="sort-btn" data-sort="${k}" type="button">${label}${arrow(k)}</button>`;
   $('histHead').innerHTML = `<tr>
@@ -1284,13 +1287,14 @@ function renderStatementHistory() {
   const selN = [...histSel].filter(id => all.some(r => r.id === id)).length;
   $('histToolbar').hidden = selN === 0;
   if (selN > 0) {
-    const opt = categoryOptions(histBulkCat);
     $('histToolbar').innerHTML = `<span class="imp-hint"><b>${selN}</b> selected</span>
-      <select class="cat-select" id="hBulkCat" aria-label="Bulk category">${opt}</select>
-      <button class="save-button" data-bulk-apply type="button">Apply category</button>
+      <select class="cat-select" id="hBulkCat" aria-label="Category for selected rows">${categoryOptions(histBulkCat)}</select>
+      <select class="cat-select" id="hBulkAcc" aria-label="Account for selected rows">${(DB.accounts || []).map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}</select>
+      <button class="save-button" data-bulk-apply type="button">Apply</button>
+      <button class="ghost-button" data-move type="button">Move to</button>
       <button class="ghost-button" data-bulk-clear type="button">Clear selection</button>`;
   }
-  $('histCount').textContent = `Showing ${rows.length} of ${all.length} imported transaction${all.length === 1 ? '' : 's'}. Pick rows to bulk-update their category.`;
+  $('histCount').textContent = `Showing ${rows.length} of ${all.length} imported transaction${all.length === 1 ? '' : 's'}. Click a column header to sort or pick rows to bulk-update their category / move to another account.`;
   $('histWrap').scrollTop = pos;
 }
 
@@ -1300,6 +1304,7 @@ async function saveCategory(id, cat) {
   const { error } = await supabase.from('transactions').update({ category: cat }).eq('id', id);
   if (error) return toast('Could not update category: ' + error.message);
   row.category = cat;
+  toast('Category updated.');
   renderStatementHistory();
 }
 
@@ -1311,6 +1316,20 @@ async function applyBulkCategory() {
   const { error } = await supabase.from('transactions').update({ category: cat }).in('id', ids);
   if (error) return toast('Bulk update failed: ' + error.message);
   toast(`Updated ${ids.length} transaction${ids.length === 1 ? '' : 's'} to ${cat}.`);
+  histSel.clear();
+  await refresh();
+  renderStatementHistory();
+}
+
+async function applyBulkMove() {
+  const accId = $('hBulkAcc') ? $('hBulkAcc').value : '';
+  const ids = [...histSel];
+  if (!ids.length) return;
+  if (!accId) return toast('Pick an account first.');
+  const acc = (DB.accounts || []).find(a => a.id === accId);
+  const { error } = await supabase.from('transactions').update({ account_id: accId }).in('id', ids);
+  if (error) return toast('Move failed: ' + error.message);
+  toast(`Moved ${ids.length} transaction${ids.length === 1 ? '' : 's'} to ${acc ? acc.name : 'the selected account'}.`);
   histSel.clear();
   await refresh();
   renderStatementHistory();
@@ -1469,6 +1488,8 @@ $('stmtHistoryPanel').addEventListener('click', e => {
   } else if (e.target.matches('[data-bulk-clear]')) {
     histSel.clear();
     renderStatementHistory();
+  } else if (e.target.matches('[data-move]')) {
+    applyBulkMove();
   }
 });
 
