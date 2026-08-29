@@ -146,6 +146,7 @@ Notes:
 - Recurring **interest credits** are derived from account settings for projections — they are not stored as separate rows, and any actual payout is reconcilable via the linked account.
 - `balance` / `current_value` is the **latest** value; every manual value update appends a `valuations` row with the as-of date (default = today). Transfers adjust balances directly and are not recorded as valuations.
 - **Known drift to repair** (run `supabase/migration-repair.sql` in the Supabase SQL Editor): `accounts` is missing `country` and `interest_payout_frequency`; `investments` is missing `div_yield`; `recurring`, `transfers` and `valuations` tables were never created; `transactions` is missing `account_id` (needed for statement import).
+- **Investment performance** (run `supabase/investment-performance.sql` after `migration-repair.sql`): adds optional `purchase_value` and `purchase_date` to `investments` to power per-investment gains and the all-time return on Overview. The app degrades gracefully if this migration has not been run (purchase fields are hidden).
 
 ## Auth & privacy
 
