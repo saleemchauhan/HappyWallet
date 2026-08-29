@@ -185,3 +185,5 @@
 .col-check{width:30px}
 .preview-table tr.sel td{background:#eff8f3}
 .preview-table td.cat .cat-select{opacity:1}
+.ghost-button.danger{color:#a4492f;border-color:#e7c4b8}
+.ghost-button.danger:hover{background:#fdf1ec;border-color:#c96f52;color:#a4492f}
