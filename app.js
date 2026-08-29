@@ -845,10 +845,12 @@ let statementAccount = null;
 let sCsvText = '';
 let stmtPreview = null;
 let stmtCats = [];
+let stmtKeep = [];
 let histSort = { key: 'date', dir: 1 };
 let histQ = '';
 let histAccount = 'all';
 let histCategory = 'all';
+let histDupOnly = false;
 let histSel = new Set();
 let histBulkCat = '';
 let histBulkAcc = '';
@@ -1066,9 +1068,22 @@ function detectAnomalies(txs, account) {
   return anom;
 }
 
+function renderStmtAccountOptions(selectedId) {
+  const sel = $('sAccountSel');
+  const list = DB.accounts || [];
+  sel.innerHTML = list.map(a => `<option value="${esc(a.id)}">${esc(a.name)} · ${esc(a.currency)}</option>`).join('');
+  sel.value = selectedId || (list[0] && list[0].id) || '';
+}
+
+function applyStmtAccountState() {
+  $('sNoAcc').hidden = !!statementAccount;
+  $('sZone').classList.toggle('off', !statementAccount);
+}
+
 function openStatementsPage(account) {
-  statementAccount = account;
-  $('sAccount').value = `${account.name} · ${account.currency}`;
+  renderStmtAccountOptions(account ? account.id : (statementAccount ? statementAccount.id : ''));
+  statementAccount = (DB.accounts || []).find(a => a.id === $('sAccountSel').value) || null;
+  applyStmtAccountState();
   switchStmtTab('import');
   $('stmtStage').hidden = false;
   resetStatementPage();
@@ -1086,6 +1101,7 @@ function resetStatementPage() {
   sCsvText = '';
   stmtPreview = null;
   stmtCats = [];
+  stmtKeep = [];
   const file = $('sFile');
   if (file) file.value = '';
   $('sZone').classList.remove('done');
@@ -1096,6 +1112,20 @@ function resetStatementPage() {
 
 const sizeText = b => b < 1024 ? `${b} B` : b < 1048576 ? `${(b / 1024).toFixed(1)} KB` : `${(b / 1048576).toFixed(1)} MB`;
 
+const txKey = (date, signedAmount, name) => `${date}|${Math.round(signedAmount * 100)}|${normPayee(name)}`;
+
+function existingTxSet() {
+  const s = new Set();
+  (DB.transactions || []).forEach(t => s.add(txKey(t.occurred_on, t.transaction_type === 'expense' ? -Number(t.amount) : Number(t.amount), t.name)));
+  return s;
+}
+
+function stmtSaveLabel() {
+  const kept = stmtPreview && stmtPreview.rows.filter((r, i) => stmtKeep[i] && stmtKeep[i].keep).length;
+  const btn = $('sSave');
+  if (btn && kept != null) btn.textContent = `Save ${kept} transaction${kept === 1 ? '' : 's'} →`;
+}
+
 function renderStatementPreview(text, name, size) {
   const pane = $('sPreview');
   const { rows, skipped } = readStatementRows(text, statementAccount);
@@ -1105,16 +1135,31 @@ function renderStatementPreview(text, name, size) {
   if (!rows.length) {
     stmtPreview = null;
     stmtCats = [];
+    stmtKeep = [];
     pane.innerHTML = '<div class="preview-warn">No transactions could be read. Expected CSV columns: <b>Date, Description, Amount</b> — one row per transaction, <b>Amount</b> signed (negative = debits, positive = credits). Debit/Credit column layouts, Dutch (Af/Bij, €) and semicolon-separated exports are understood too.</div>';
     return;
   }
   stmtPreview = { rows, skipped };
   stmtCats = rows.map(() => '');
+  const existing = existingTxSet();
+  const keys = rows.map(r => txKey(r.date, r.amount, r.payee));
+  const counts = {};
+  keys.forEach(k => { counts[k] = (counts[k] || 0) + 1; });
+  stmtKeep = rows.map((r, i) => {
+    r._i = i;
+    const dx = keys[i];
+    const dup = existing.has(dx) || counts[dx] > 1;
+    return { keep: !existing.has(dx), dup, repeat: !existing.has(dx) && counts[dx] > 1 };
+  });
+  rows.forEach((r, i) => r._i = i);
   const total = rows.reduce((a, r) => a + r.amount, 0);
+  const nDup = stmtKeep.filter(x => x.dup).length;
+  const nNew = rows.length - nDup;
   const body = rows.map((r, i) => `
-    <tr>
+    <tr${stmtKeep[i].dup ? ' class="dup-row"' : ''}>
+      <td class="cell-keep"><input type="checkbox" data-keep="${i}" aria-label="Save ${esc(r.payee)}"${stmtKeep[i].keep ? ' checked' : ''} /></td>
       <td class="nowrap">${esc(r.date)}</td>
-      <td>${esc(r.payee)}</td>
+      <td>${esc(r.payee)}${stmtKeep[i].repeat ? '<span class="dup-tag repeat">repeated in file</span>' : stmtKeep[i].dup ? '<span class="dup-tag">already imported</span>' : '<span class="dup-tag new">new</span>'}</td>
       <td class="num">${fmt(r.amount, statementAccount.currency, 2)}</td>
       <td class="cat"><select class="cat-select" data-idx="${i}" aria-label="Category for ${esc(r.payee)}">${categoryOptions(categorise(r.payee))}</select></td>
     </tr>`).join('');
@@ -1122,17 +1167,23 @@ function renderStatementPreview(text, name, size) {
     <div class="preview-chips">
       <span class="preview-chip">Period <b>${rows[0].date} → ${rows[rows.length - 1].date}</b></span>
       <span class="preview-chip">Net <b>${fmt(total, statementAccount.currency)}</b></span>
-      <span class="preview-chip">${rows.length} transaction${rows.length === 1 ? '' : 's'}</span>
+      <span class="preview-chip">${rows.length} read</span>
+      ${nDup ? `<span class="preview-chip warn">${nDup} duplicate${nDup === 1 ? '' : 's'} unselected — ${nNew} will be added</span>` : `<span class="preview-chip">${nNew} new</span>`}
       ${skipped ? `<span class="preview-chip warn">${skipped} row${skipped === 1 ? '' : 's'} skipped</span>` : ''}
     </div>
-    <p class="imp-hint">Categories are auto-assigned; change any in the list below before saving.</p>
-    <div class="preview-table-wrap"><table class="preview-table"><thead><tr><th>Date</th><th>Description</th><th class="num">Amount</th><th>Category</th></tr></thead><tbody>${body}</tbody></table></div>
+    <p class="imp-hint">Duplicate rows (same date, amount and description — already in your data or repeated in this file) are unselected by default. Tick any row you still want to add; untick to exclude.</p>
+    <div class="preview-table-wrap"><table class="preview-table"><thead><tr><th class="cell-keep">Save?</th><th>Date</th><th>Description</th><th class="num">Amount</th><th>Category</th></tr></thead><tbody>${body}</tbody></table></div>
     <div class="stmt-actions">
-      <button class="save-button" id="sSave" disabled>Save ${rows.length} transaction${rows.length === 1 ? '' : 's'} →</button>
+      <button class="save-button" id="sSave" disabled></button>
       <button class="ghost-button" id="sReset" type="button">Clear</button>
     </div>`;
   pane.querySelectorAll('[data-idx]').forEach(sel => sel.onchange = () => { stmtCats[Number(sel.dataset.idx)] = sel.value; });
+  pane.querySelectorAll('[data-keep]').forEach(cb => cb.onchange = () => {
+    stmtKeep[Number(cb.dataset.keep)].keep = cb.checked;
+    stmtSaveLabel();
+  });
   $('sSave').disabled = false;
+  stmtSaveLabel();
   $('sSave').onclick = runStatementAnalysis;
   $('sReset').onclick = resetStatementPage;
 }
@@ -1140,22 +1191,25 @@ function renderStatementPreview(text, name, size) {
 async function runStatementAnalysis() {
   const btn = $('sSave');
   if (!statementAccount || !stmtPreview || !stmtPreview.rows.length) return toast('Choose a CSV statement file first.');
-  const { rows, skipped } = stmtPreview;
-  rows.sort((a, b) => a.date < b.date ? -1 : 1);
-  const suggestions = detectRecurring(rows, statementAccount);
-  const anomalies = detectAnomalies(rows, statementAccount);
+  const kept = stmtPreview.rows.filter((r, i) => stmtKeep[i] && stmtKeep[i].keep);
+  const excluded = stmtPreview.rows.length - kept.length;
+  if (!kept.length) return toast('No rows are selected to save — tick the ones to import.');
+  const { skipped } = stmtPreview;
+  kept.sort((a, b) => a.date < b.date ? -1 : 1);
+  const suggestions = detectRecurring(kept, statementAccount);
+  const anomalies = detectAnomalies(kept, statementAccount);
   btn.disabled = true;
   const orig = btn.textContent;
   btn.textContent = 'Saving…';
   try {
     const user = (await supabase.auth.getUser()).data.user.id;
-    const batch = rows.map((r, i) => ({
+    const batch = kept.map(r => ({
       user_id: user, account_id: statementAccount.id,
       name: r.payee.slice(0, 200),
       amount: Math.abs(r.amount),
       currency: statementAccount.currency,
       transaction_type: r.amount < 0 ? 'expense' : 'income',
-      category: stmtCats[i] || categorise(r.payee),
+      category: stmtCats[r._i] || categorise(r.payee),
       occurred_on: r.date,
       is_imported: true,
       verification_status: 'verified'
@@ -1164,16 +1218,17 @@ async function runStatementAnalysis() {
     if (error) return toast(`Could not save statement transactions: ${error.message}`);
     stmtPreview = null;
     stmtCats = [];
+    stmtKeep = [];
     $('stmtStage').hidden = true;
-    toast(`Imported ${rows.length} transaction${rows.length === 1 ? '' : 's'}${skipped ? ` · ${skipped} row${skipped === 1 ? '' : 's'} skipped` : ''}.`);
+    toast(`Imported ${kept.length} transaction${kept.length === 1 ? '' : 's'}${excluded ? ` · ${excluded} duplicate${excluded === 1 ? '' : 's'} skipped` : ''}${skipped ? ` · ${skipped} row${skipped === 1 ? '' : 's'} skipped` : ''}.`);
     await refresh();
-    renderStatementResults({ rows, skipped, suggestions, anomalies });
+    renderStatementResults({ rows: kept, skipped, excluded, suggestions, anomalies });
   } finally {
     if (stmtPreview) { btn.disabled = false; btn.textContent = orig; }
   }
 }
 
-function renderStatementResults({ rows, skipped, suggestions, anomalies }) {
+function renderStatementResults({ rows, skipped, excluded, suggestions, anomalies }) {
   const first = rows[0].date, last = rows[rows.length - 1].date;
   const total = rows.reduce((a, r) => a + r.amount, 0);
   const sugHtml = suggestions.length
@@ -1190,12 +1245,12 @@ function renderStatementResults({ rows, skipped, suggestions, anomalies }) {
     ? anomalies.map(a => `<div class="imp-item"><span class="imp-tag bad">${esc(a.tag)}</span><div style="flex:1">${esc(a.text)}</div></div>`).join('')
     : '<p class="imp-hint">No anomalies detected in this statement.</p>';
   $('sPreview').innerHTML = `
-    <div class="preview-ok">Saved — ${rows.length} transaction${rows.length === 1 ? '' : 's'} imported into ${esc(statementAccount.name)}.</div>
+    <div class="preview-ok">Saved — ${rows.length} transaction${rows.length === 1 ? '' : 's'} imported into ${esc(statementAccount.name)}${excluded ? ` · ${excluded} duplicate${excluded === 1 ? '' : 's'} skipped` : ''}.</div>
     <div class="imp-summary">
       <div class="imp-stat"><b>${rows.length}</b><span>Transactions</span></div>
       <div class="imp-stat"><b>${first} → ${last}</b><span>Period</span></div>
       <div class="imp-stat"><b>${fmt(total, statementAccount.currency)}</b><span>Net movement</span></div>
-      <div class="imp-stat"><b>${skipped}</b><span>Skipped</span></div>
+      <div class="imp-stat"><b>${skipped + excluded}</b><span>Not added</span></div>
     </div>
     <div class="stmt-done">
       <button class="ghost-button" id="sAgain" type="button">Import another statement</button>
@@ -1250,7 +1305,11 @@ function histCompare(a, b) {
 
 function renderStatementHistory() {
   const all = histRows();
-  const rows = all.filter(histMatches).sort(histCompare);
+  const dupCount = new Map();
+  all.forEach(r => { const k = txKey(r.date, r.type === 'expense' ? -r.amount : r.amount, r.name); dupCount.set(k, (dupCount.get(k) || 0) + 1); });
+  let rows = all.filter(histMatches);
+  if (histDupOnly) rows = rows.filter(r => dupCount.get(txKey(r.date, r.type === 'expense' ? -r.amount : r.amount, r.name)) > 1);
+  rows = rows.sort(histCompare);
   const pos = $('histWrap') ? $('histWrap').scrollTop : 0;
 
   const accSel = $('hAccount'), catSel = $('hCategory');
@@ -1277,12 +1336,13 @@ function renderStatementHistory() {
     ? rows.map(t => `<tr ${histSel.has(t.id) ? 'class="sel"' : ''}>
       <td class="col-check"><input type="checkbox" data-sel="${t.id}" aria-label="Select ${esc(t.name)}"${histSel.has(t.id) ? ' checked' : ''} /></td>
       <td class="nowrap">${esc(t.date)}</td>
-      <td>${esc(t.name)}</td>
+      <td>${esc(t.name)}${dupCount.get(txKey(t.date, t.type === 'expense' ? -t.amount : t.amount, t.name)) > 1 ? ' <span class="dup-tag">duplicate</span>' : ''}</td>
       <td class="num">${fmt(t.type === 'expense' ? -t.amount : t.amount, t.currency, 2)}</td>
       <td class="cat"><select class="cat-select" data-cat-id="${t.id}" aria-label="Category for ${esc(t.name)}">${categoryOptions(t.category)}</select></td>
       <td>${esc(t.account)}</td>
     </tr>`).join('')
     : `<tr><td colspan="6" class="imp-hint">${all.length ? 'No transactions match the current filters.' : 'No imported statements yet — use “Import new statement” above.'}</td></tr>`;
+  $('hDupOnly').checked = histDupOnly;
 
   const selN = [...histSel].filter(id => all.some(r => r.id === id)).length;
   $('histToolbar').hidden = selN === 0;
@@ -1419,7 +1479,9 @@ async function init() {
 
 document.querySelectorAll('[data-view]').forEach(el => el.onclick = e => {
   e.preventDefault();
-  switchView(el.getAttribute('data-view') === 'cashflow' && el.tagName === 'BUTTON' ? 'cashflow' : el.getAttribute('data-view'));
+  const v = el.getAttribute('data-view');
+  if (v === 'statements') { openStatementsPage(); return; }
+  switchView(v === 'cashflow' && el.tagName === 'BUTTON' ? 'cashflow' : v);
 });
 
 document.querySelectorAll('.manage-tabs button').forEach(b => b.onclick = () => switchManageTab(b.dataset.tab));
@@ -1476,6 +1538,12 @@ $('sFile').onchange = e => {
   });
 })();
 $('sBack').onclick = () => switchView('manage');
+$('sAccountSel').onchange = e => {
+  statementAccount = (DB.accounts || []).find(a => a.id === e.target.value) || null;
+  applyStmtAccountState();
+  if (stmtPreview) resetStatementPage();
+};
+$('hDupOnly').onchange = e => { histDupOnly = e.target.checked; renderStatementHistory(); };
 document.querySelectorAll('[data-stmt-tab]').forEach(b => b.onclick = () => switchStmtTab(b.dataset.stmtTab));
 $('hSearch').oninput = e => { histQ = (e.target.value || '').trim().toLowerCase(); renderStatementHistory(); };
 $('hAccount').onchange = e => { histAccount = e.target.value; renderStatementHistory(); };

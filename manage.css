@@ -187,3 +187,14 @@
 .preview-table td.cat .cat-select{opacity:1}
 .ghost-button.danger{color:#a4492f;border-color:#e7c4b8}
 .ghost-button.danger:hover{background:#fdf1ec;border-color:#c96f52;color:#a4492f}
+
+/* ---- duplicates + statement nav extras ---- */
+.dup-tag{display:inline-block;font:700 10px "DM Sans";color:#a4492f;background:#f7e7e2;border-radius:3px;padding:2px 6px;margin-left:6px;white-space:nowrap;vertical-align:middle}
+.dup-tag.repeat{color:#8a5a00;background:#fdf3df}
+.dup-tag.new{color:#2f8f63;background:#eef8f2}
+.dup-filter{display:inline-flex;align-items:center;gap:6px;font:500 13px "DM Sans";color:#46534e;border:1px solid #cbd4ce;border-radius:7px;padding:8px 12px;background:#fff;white-space:nowrap;cursor:pointer}
+.dup-filter input{width:auto;margin:0}
+.cell-keep{width:34px}
+.preview-table tr.dup-row td{background:#fffbf6}
+.upload-zone.off{opacity:.55;pointer-events:none}
+.edit-grid select{width:100%;display:block;margin-top:5px;border:1px solid #cbd4ce;border-radius:6px;padding:9px;font:500 13px "DM Sans";color:#2b3a34;background:#fff}

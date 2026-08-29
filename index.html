@@ -27,6 +27,7 @@
           <a class="active" href="#" data-view="overview"><span>⌂</span> Overview</a>
           <a href="#" data-view="cashflow"><span>◔</span> Cash flow</a>
           <a href="#" data-view="manage"><span>◉</span> Manage</a>
+          <a href="#" data-view="statements"><span>▩</span> Statements</a>
           <a href="#" data-view="advice"><span>✦</span> Advice</a>
         </nav>
         <div class="sidebar-bottom">
@@ -150,6 +151,7 @@
       <a class="active" href="#" data-view="overview"><span>⌂</span><span>Overview</span></a>
       <a href="#" data-view="cashflow"><span>◔</span><span>Cash flow</span></a>
       <a href="#" data-view="manage"><span>◉</span><span>Manage</span></a>
+      <a href="#" data-view="statements"><span>▩</span><span>Statements</span></a>
       <a href="#" data-view="advice"><span>✦</span><span>Advice</span></a>
     </nav>
 
@@ -244,8 +246,9 @@
       <article class="panel tab-panel" id="stmtImportPanel">
         <div id="stmtStage">
           <div class="edit-grid">
-            <label>Account<input id="sAccount" type="text" disabled /></label>
+            <label>Account<select id="sAccountSel" aria-label="Account to import into"></select></label>
           </div>
+          <p class="imp-hint" id="sNoAcc" hidden>Create a bank account first under Manage → Bank accounts, then pick it above.</p>
           <label class="upload-zone" for="sFile" id="sZone">
             <span class="upload-ico">⇪</span>
             <span class="upload-main" id="sFileMain">Choose a CSV statement file</span>
@@ -259,6 +262,7 @@
       <article class="panel tab-panel" id="stmtHistoryPanel" hidden>
         <div class="hist-bar">
           <input class="hist-search" id="hSearch" type="search" placeholder="Search all columns… (description, date, amount, category, account)" aria-label="Search statement transactions" />
+          <label class="dup-filter"><input type="checkbox" id="hDupOnly" /> Only duplicates</label>
           <select class="hist-filter" id="hAccount" aria-label="Filter by account"><option value="all">All accounts</option></select>
           <select class="hist-filter" id="hCategory" aria-label="Filter by category"><option value="all">All categories</option></select>
         </div>
