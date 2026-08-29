@@ -1,0 +1,158 @@
+# Happy Wallet — Requirements (v1)
+
+Private, personal finance app for a single user living across the UK and the Netherlands.
+All data is entered manually and stored in Supabase (Postgres + row-level security).
+
+## Purpose
+
+- See, at a glance, where money stands across UK and Dutch bank accounts, investments and pensions.
+- Manage (add / edit / verify / delete) accounts, investments and pensions in one place.
+- See upcoming cash movement (salary, direct debits, standing orders, planned payments, interest) and spot cash-flow pressure before it happens.
+- Move money between own accounts quickly without losing track.
+- Be installable as a PWA on phone and desktop, with data synced through Supabase.
+
+## Users & usage
+
+- Single user. No sharing, no multi-tenant teams.
+- Countries in scope: **United Kingdom (GBP)** and **Netherlands (EUR)**. Other country/currency is "Other".
+
+## Non-goals (explicitly dropped in v1)
+
+The current static prototype shows these; they are **not** part of v1 and should be removed or hidden:
+
+- Transaction history / spending categorisation and monthly spend charts
+- Budgets / monthly plans
+- Bill cataloguing as a spending ledger with notifications/reminders
+  (recurring **payments** for cash-flow projection ARE in scope — see Cash flow)
+- Opportunities / recommendations ("Worth a look": idle cash, ISA allowance, streaming overlap)
+- Shared / household access
+- Automatic bank connections (Open Banking, Plaid, etc.) — manual **CSV statement upload** is in scope (see "Statement import & analysis")
+
+## Screens (v1)
+
+### 1. Overview
+
+- Total net worth **split by currency** for detail.
+  - Show GBP total and EUR total side by side (e.g. "€34,210 · £18,450").
+  - Show a **single combined total in GBP**, converting the other currencies at the **latest ECB reference rate** (e.g. "£32,050"), clearly labelled as converted.
+  - Show a **live reference rate** (e.g. "£1 = €1.132") so the combined picture can be eyeballed.
+- Cash & equivalents per currency, driven only by **verified** accounts.
+- Invested total per currency, driven only by **verified** investments **and** pensions.
+- List of bank accounts with balances and their currency.
+- Quick action: **Transfer money** between own accounts.
+- Cash-flow summary strip: projected net movement for the next 3 months per currency, with any flagged pressure.
+- No static/placeholder persona or fake figures — the dashboard must render only real user data.
+
+### 2. Cash flow
+
+- Recurring cash-moving items, all managed here (add / edit / pause / delete):
+  - **Direct debits** — outgoing, linked to an account.
+  - **Standing orders** — outgoing, same treatment.
+  - **Planned payments** — payments you know are coming.
+  - **Salary** — recurring incoming income, added the same way.
+  - Every recurring item: name, amount, currency, linked account — **monthly only** (no day or start-date; the app plans them once per month).
+- Projection for each account over the next 3 months, **rolled up to calendar months** (not specific days): each month shows net movement and the projected end-of-month balance; **flag months where the account balance would go negative** → this is the "cash-flow issue" surface.
+- Bank account interest: rate is set on the account; **interest is credited back to the originating account** and can be paid **daily, weekly, monthly or yearly** (configurable per account).
+
+### 3. Manage — Bank accounts
+
+- Add, edit, verify (draft → verified), delete bank accounts.
+- Fields: name, institution, **country** (NL / UK / Other), **currency** (EUR / GBP / USD), balance, interest rate (optional), **interest payout frequency** (daily / weekly / monthly / yearly / none).
+- **Value updates**: changing the balance records the update with its **as-of date** (defaults to today). Update history is kept in a `valuations` log; every manual edit appends one entry. A transfer adjusts the balance directly without creating a valuation entry.
+- Draft accounts excluded from totals until verified.
+
+### 4. Manage — Investments
+
+- Add, edit, verify, delete investments.
+- **Grouped by provider/platform** (e.g. Freetrade, Trading212, Vanguard), with positions under each provider.
+- Fields: name, **provider**, current value, currency, market (UK / NL / Other), **dividend yield (%)** (informational, passive-return context only), account type.
+- **Value updates**: changing the current value records the update with its **as-of date** (defaults to today) in the same `valuations` log.
+
+### 5. Manage — Pensions (separate section)
+
+- Pensions are their own section/tab, separate from bank accounts and general investments.
+- **Grouped by provider** (e.g. Legal & General, Hargreaves Lansdown).
+- Fields: pension provider, current **value**, **currency**, market (optional), notes (optional).
+- Verified pension values count toward the invested / net-worth totals.
+
+### 6. Transfers
+
+- Quick, easy flow for moving money between own accounts: **From account → To account → amount → date**.
+- When accounts use different currencies, record the **reference FX rate** at the time of transfer (for context only — never used to rewrite stored values).
+- A transfer decreases the source account's balance and increases the target account's balance in one step; net worth is unchanged.
+- Reachable from the Overview quick action and from the account list.
+
+### 7. Statement import & analysis (per bank account)
+
+- Each bank account in Manage has an **Import statement** action.
+- Upload a **CSV** statement only (PDF import is out of v1 scope).
+- **Canonical CSV format**: headers `Date, Description, Amount`, one transaction per row, `Amount` **signed** — negative = debit/outgoing, positive = credit/incoming. Other layouts (debit/credit columns, Dutch Af/Bij, EUR "1.234,56" no-symbol amounts) are also understood by the same parser, but canonical files are guaranteed to work.
+- Imported rows are stored as **verified transactions** linked to the account; history accumulates across imports so later analyses see earlier statements.
+- **Category first pass + review**: every imported row is auto-classified by keyword rules (Groceries, Dining & takeaways, Subscriptions, Transport, Shopping, Bills & utilities, Housing, Health & fitness, Healthcare, Leisure, Income, Cash & transfers, Bank fees & charges). After an import, the results screen lists every saved row with its assigned category in a dropdown — the user can adjust any of them and the change saves instantly and feeds the AI advice snapshot.
+- **Recurring detection**: the app groups by payee + amount and finds regular cadences (weekly / monthly / yearly), flags recurring **salary**, and **suggests** them — nothing is auto-created. One tap opens the recurring-payment form pre-filled (name, amount, account, kind; the detected cadence is noted for reference — recurring items are monthly) for review before saving.
+- **Anomaly detection** flags:
+  - unusually large one-off payments (vs. the account's typical outgoing amount),
+  - payees not seen in earlier statements of that account (new payee),
+  - irregular spacing in a detected recurring series (a missed or extra occurrence).
+- All statement detection is deterministic rule-based code that runs in the browser; nothing is sent to a server for it.
+
+### 7b. AI advice (LLM)
+
+- Dedicated **Advice** view: an AI financial coach that analyses the user's data and answers follow-up questions in a short chat.
+- Nothing is sent until the user presses **"Analyse my finances"**. The app then:
+  1. builds a compact text **snapshot** in the browser (per-currency net worth, accounts with interest settings, investments & dividend yields, monthly recurring items, upcoming transfers, 3-month projections with negative-month flags, spending/income by category, reference FX rates), and
+  2. POSTs it (plus the conversation so far) to a Supabase **Edge Function** `advice`, which verifies the user's JWT and forwards to the configured LLM.
+- The LLM is **OpenAI-compatible** and fully configurable via secrets: `OPENAI_API_KEY` (required), `OPENAI_BASE_URL` (default `https://api.openai.com/v1`), `OPENAI_MODEL` (default `gpt-4o-mini`). No provider key lives in the browser.
+- The model is instructed to be a pragmatic coach: base answers only on the snapshot, prioritise flagged negatives/obligations, never invent figures, use the user's language, and add a qualified disclaimer for investing/tax/legal advice.
+- Conversation history is kept in-memory per session (nothing is stored server-side or in the database).
+
+#### Setup (one-time, in the terminal)
+
+```bash
+supabase login
+supabase link --project-ref zjupaknoqvgjwcmhwirs   # your project ref
+supabase functions deploy advice                    # from this repo's root (supabase/functions/advice)
+supabase secrets set OPENAI_API_KEY=sk-…           # required
+supabase secrets set OPENAI_BASE_URL=…             # optional; default OpenAI
+supabase secrets set OPENAI_MODEL=…                # optional; default gpt-4o-mini
+```
+
+(Alternative: deploy the function in the Dashboard → Edge Functions, and set the same secrets there.)
+
+## Multi-currency handling
+
+- Each record carries its own currency (EUR / GBP / USD).
+- Per-currency totals are computed separately for detail, and a **single combined total in GBP** is shown by converting every currency with the latest ECB reference rate (display only — stored values are never rewritten).
+- A live reference rate is fetched for display only (never used to rewrite stored values).
+- Cross-currency **transfers** record the reference rate at the time of transfer so both legs stay traceable.
+- Proposed source: ECB-based Frankfurter API (`https://api.frankfurter.app/latest?from=GBP&to=EUR`), no API key, CORS-enabled, free. Fall back to a previously fetched rate when offline.
+
+## Data model
+
+| Table | Purpose | Key fields |
+|---|---|---|
+| `accounts` | Bank accounts | name, institution, balance, country, currency, annual_interest_rate, rate_type, interest_payout_frequency (daily / monthly / yearly / none), verification_status |
+| `investments` | General investments / pensions | name, **provider** (platform or pension provider), current_value, currency, market, **div_yield** (%, informational — e.g. 4.5), account_type (`investment` / `pension`), verification_status |
+| `recurring` | Planned cash movement | name, kind (`direct_debit` / `standing_order` / `planned_payment` / `salary`), amount, currency, account_id, active — every entry is **monthly** (day_of_month internal anchor, defaults to 1; no day/date entry in the UI) |
+| `transfers` | Internal transfers between own accounts | from_account_id, to_account_id, amount, currency, fx_rate (optional, when currencies differ), transferred_on, notes |
+| `valuations` | Value history for accounts & investments | entity_type (`account` / `investment`), entity_id, value, recorded_on (defaults to today), created_at |
+| `transactions` | Imported statement history | account_id, name (payee), amount, currency, transaction_type (income / expense), category, occurred_on, is_imported |
+
+Notes:
+
+- Every row scoped to `user_id` with RLS policies (owner-only read/write).
+- `verification_status`: `draft` → `verified` (user review flow), `archived` hidden from lists.
+- Pensions use the `investments` table with `account_type = 'pension'` and a `provider`, surfaced as a separate UI section; general investments are grouped by `provider` (the platform, e.g. Freetrade).
+- Recurring **interest credits** are derived from account settings for projections — they are not stored as separate rows, and any actual payout is reconcilable via the linked account.
+- `balance` / `current_value` is the **latest** value; every manual value update appends a `valuations` row with the as-of date (default = today). Transfers adjust balances directly and are not recorded as valuations.
+- **Known drift to repair** (run `supabase/migration-repair.sql` in the Supabase SQL Editor): `accounts` is missing `country` and `interest_payout_frequency`; `investments` is missing `div_yield`; `recurring`, `transfers` and `valuations` tables were never created; `transactions` is missing `account_id` (needed for statement import).
+
+## Auth & privacy
+
+- Email/password **and Google OAuth** sign-in (Supabase Auth), session persisted. A Google identity is automatically linked to an existing confirmed account with the same email, so data stays attached.
+- Can be accessed from multiple devices (phone + desktop) via the same account.
+- PWA: installable, works offline with cached shell; live data requires connectivity.
+
+## Out of scope (stretch, not v1)
+
+- PDF statement import, Open Banking links, budgets, automated AI-driven decisions/trades (the Advice view only **analyses and explains** — it never changes data).
