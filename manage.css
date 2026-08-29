@@ -273,3 +273,222 @@
   .spending-period{overflow-x:auto;flex-wrap:nowrap;width:100%}
   .more-grid{grid-template-columns:1fr}
 }
+
+/* ============================================================
+   SAMURAI INK THEME · dark re-skin override layer
+   ============================================================ */
+.date-picker span{font:600 15px Georgia,serif;color:#e9dfc6}
+.tab-panel{background:transparent}
+.tab-panel[hidden],.form-area[hidden],.manage-panel[hidden]{display:none!important}
+
+/* ---- overview ---- */
+.fx-strip{background:rgba(223,178,92,.06);border:1px solid #3a2f20}
+.fx-pair{color:#d9c38c}
+.fx-note{color:#8b7d62}
+.currency-card{background:linear-gradient(160deg,#12100c,#0f0d09);border:1px solid #2e261a;box-shadow:0 12px 30px rgba(0,0,0,.42)}
+.cc-flag{background:linear-gradient(135deg,#dfb25c,#8a6a24);color:#1a1208}
+.cc-flag.primary{background:linear-gradient(135deg,#e64a2e,#7c1418);color:#f6e6cf}
+.cc-name{color:#8b7d62}
+.cc-net{color:#e9dfc6}
+.cc-net small{color:#8b7d62}
+.cc-lines{border-top-color:#2b2318}
+.cc-lines b{color:#e9dfc6}
+.cc-lines b small{color:#8b7d62}
+.cc-lines .in{color:#6ecfa0}
+.cc-lines .out{color:#ef8a6a}
+.primary .cc-net{color:#f3d9a1}
+.summary-panel{background:linear-gradient(160deg,#12100c,#0f0d09);border:1px solid #2e261a;box-shadow:0 12px 30px rgba(0,0,0,.42)}
+.summary-head h3{color:#e9dfc6}
+.flow-line{border-bottom-color:#2b2318}
+.flow-line b{color:#e9dfc6}
+.flow-line .in{color:#6ecfa0}
+.flow-line .out{color:#ef8a6a}
+.flow-warn{color:#e0c06a;background:rgba(223,178,92,.08);border:1px solid #5a4a24}
+.net-worth-total{background:linear-gradient(135deg,#241312 0%,#16100c 45%,#1c0d0c 100%);border:1px solid #5a4030;
+  box-shadow:0 18px 46px rgba(0,0,0,.6),inset 0 1px 0 rgba(230,74,46,.25);position:relative;overflow:hidden}
+.net-worth-total::before{content:"";position:absolute;left:0;right:0;top:0;height:3px;background:linear-gradient(90deg,#b62026,#dfb25c)}
+.net-worth-total .net-label{color:#d9c38c}
+.net-worth-total .net-conv{color:#a89a7e}
+.net-worth-total .net-value{color:#f3e3bd}
+.net-worth-total .net-value small{color:#c9b993}
+.net-delta.positive{color:#9fe3bd}
+.net-delta.negative{color:#f3a18c}
+.net-return.positive{color:#9fe3bd}
+.net-return.negative{color:#f3a18c}
+
+/* ---- manage rows ---- */
+.manage-row,.account-row{border-bottom-color:#262014}
+.m-copy strong{color:#e9dfc6}
+.m-copy small{color:#8b7d62}
+.m-balance{color:#e9dfc6}
+.m-balance.income{color:#6ecfa0}
+.m-actions button{background:#201a12;color:#c9b993}
+.m-actions button:hover{background:#2a2217}
+.m-actions .verify{background:rgba(63,158,120,.16);color:#7fd6a4}
+.m-actions .delete{background:rgba(182,32,38,.18);color:#f0906b}
+.status-badge.draft{background:rgba(223,178,92,.14);color:#e0c06a}
+.status-badge.verified{background:rgba(63,158,120,.15);color:#7fd6a4}
+.status-badge.archived{background:rgba(160,160,140,.12);color:#a19884}
+.clickable:hover{background:rgba(255,255,255,.025)}
+.empty{color:#8b7d62}
+
+/* ---- provider groups ---- */
+.provider-head{background:linear-gradient(90deg,rgba(223,178,92,.10),transparent);border-left:3px solid var(--blood)}
+.provider-name{color:#e0c06a}
+.provider-head small{color:#8b7d62}
+
+/* ---- cash flow ---- */
+.proj-row{border-bottom-color:#262014}
+.proj-cell{color:#a89a7e}
+.proj-cell b{color:#e9dfc6}
+.proj-cell.warn b{color:#ef8a6a}
+.proj-flag{background:#b62026}
+.proj-flag.good{background:#3f9e78}
+.rec-row{border-bottom-color:#262014}
+.rec-kind.salary{background:rgba(63,158,120,.15);color:#7fd6a4}
+.rec-kind.direct_debit{background:rgba(182,32,38,.16);color:#f0906b}
+.rec-kind.standing_order{background:rgba(223,178,92,.13);color:#e0c06a}
+.rec-kind.planned_payment{background:rgba(150,130,200,.15);color:#c3ace8}
+.rec-kind.off{opacity:.4}
+.metrics-card{background:linear-gradient(135deg,rgba(63,158,120,.10),rgba(63,158,120,.03));border:1px solid #2e4a3a}
+.metrics-card .cc-lines b.warn{color:#ef8a6a}
+.metrics-card .cc-lines b.good{color:#7fd6a4}
+.metrics-hint{color:#8b7d62}
+
+/* ---- modal forms ---- */
+.edit-grid input,.edit-grid select,#sSearch,#sAccountSel,select.cat-select,.form-area input,.hist-search,.hist-filter{color:#e9dfc6;background-color:#0d0b08;border-color:#4a3b26}
+.form-area select{background:#0d0b08;color:#e9dfc6;border-color:#4a3b26}
+.fx-preview{color:#d9c38c;background:rgba(223,178,92,.08)}
+
+/* ---- statement import ---- */
+.upload-zone{background:#100d09;border-color:#4a3b26;color:#a89a7e}
+.upload-zone.dragover{border-color:#dfb25c;background:rgba(223,178,92,.06)}
+.upload-zone.done{border-color:#3e6b53;background:rgba(63,158,120,.05)}
+.upload-zone.off{opacity:.5}
+.upload-ico{color:#c9b993}
+.upload-main{color:#e9dfc6}
+.upload-sub{color:#8b7d62}
+.imp-summary{background:transparent}
+.imp-stat{background:#12100c;border:1px solid #2e261a}
+.imp-stat b{color:#e9dfc6}
+.imp-stat span{color:#8b7d62}
+.imp-block h4{color:#8b7d62}
+.imp-item{border-bottom-color:#262014}
+.imp-item b{color:#e9dfc6}
+.imp-item small{color:#8b7d62}
+.imp-tag.monthly{background:rgba(150,130,200,.15);color:#c3ace8}
+.imp-tag.weekly{background:rgba(63,158,120,.15);color:#7fd6a4}
+.imp-tag.yearly{background:rgba(223,178,92,.13);color:#e0c06a}
+.imp-tag.salary{background:rgba(63,158,120,.15);color:#7fd6a4}
+.imp-tag.bad{background:rgba(182,32,38,.16);color:#f0906b}
+.imp-hint{color:#8b7d62}
+.add-mini{background:#a5822f;color:#1a1208}
+.add-mini:hover{background:#c2913a}
+.imp-cat-row{border-bottom-color:#2b2318}
+.imp-cat-row strong{color:#e9dfc6}
+.imp-cat-row span{color:#8b7d62}
+
+/* ---- advice / AI coach ---- */
+.advice-intro{background:linear-gradient(135deg,#241312,#160f0c);border:1px solid #5a4030;box-shadow:0 20px 50px rgba(0,0,0,.6)}
+.advice-intro h2{color:#f3e3bd}
+.advice-intro p{color:#c9b993}
+.advice-intro ul{color:#b8a888}
+.chat-bar{color:#8b7d62}
+.chat-restart{border-color:#4a3b26;background:#12100c;color:#dfb25c}
+.chat-restart:hover{background:#1c150c}
+.chat-list{background:#0f0d09;border-color:#2e261a}
+.chat-msg .bubble{border-radius:4px}
+.chat-msg.user .bubble{background:linear-gradient(135deg,#a5822f,#7c5f1d);color:#15100a}
+.chat-msg.assistant .bubble{background:#171310;border:1px solid #2e261a;color:#e9dfc6}
+.chat-busy{color:#8b7d62}
+.chat-input-row input{background:#0d0b08;border-color:#4a3b26;color:#e9dfc6;outline:none}
+.chat-input-row input:focus{border-color:#dfb25c}
+.chat-send{background:linear-gradient(135deg,#dfb25c,#a5822f);color:#1a1208}
+.chat-send:disabled{opacity:.5}
+.advice-note{color:#8b7d62}
+
+/* ---- category review ---- */
+.cat-review{background:#0f0d09;border-color:#2e261a}
+.cat-row{border-bottom-color:#2b2318}
+.cat-meta b{color:#e9dfc6}
+.cat-meta small{color:#8b7d62}
+.cat-select{background:#0d0b08;border-color:#4a3b26;color:#e9dfc6}
+.cat-select:focus{outline:2px solid #dfb25c}
+
+/* ---- previews & tables ---- */
+.preview-ok{color:#7fd6a4;background:rgba(63,158,120,.08);border-color:#2e4a3a}
+.preview-warn{color:#e0c06a;background:rgba(223,178,92,.07);border-color:#5a4a24}
+.preview-head h4{color:#e9dfc6}
+.preview-file{color:#8b7d62}
+.preview-chip{background:#201a12;color:#a89a7e}
+.preview-chip b{color:#e9dfc6}
+.preview-chip.warn{background:rgba(223,178,92,.1);color:#e0c06a}
+.preview-table{color:#d9c38c}
+.preview-table th{color:#8b7d62;border-bottom-color:#3a2f20}
+.preview-table td{border-bottom-color:#2b2318}
+.preview-table-wrap{border-color:#2e261a}
+.preview-table thead th{background:#16120d}
+.preview-table tr.sel td{background:rgba(63,158,120,.10)}
+.preview-table .cat-select{color:#e9dfc6;background:#0d0b08}
+.preview-table tr.dup-row td{background:rgba(223,178,92,.05)}
+
+/* ---- statement pages & history ---- */
+.back-top{border-color:#4a3b26;background:#12100c;color:#d9c38c}
+.back-top:hover{border-color:#dfb25c;color:#f3d9a1}
+.ghost-button{border-color:#4a3b26;background:#12100c;color:#d9c38c}
+.ghost-button:hover{border-color:#6a5420;background:#1c150c}
+.ghost-button.danger{color:#f0906b;border-color:#5a2a20}
+.ghost-button.danger:hover{background:rgba(182,32,38,.12);border-color:#ef8a6a;color:#f0906b}
+.stmt-tabs{background:#12100c;border-color:#2e261a}
+.stmt-tabs button{color:#8b7d62}
+.stmt-tabs button:hover{color:#dfb25c}
+.stmt-tabs button.active{background:#201a12;color:#f3d9a1;box-shadow:0 0 12px rgba(223,178,92,.22)}
+.hist-search,.hist-filter{background:#0d0b08}
+.hist-search:focus,.hist-filter:focus{border-color:#dfb25c}
+.hist-toolbar{background:#12100c;border-color:#2e261a}
+.sort-btn:hover{color:#dfb25c}
+.dup-tag{color:#f0906b;background:rgba(182,32,38,.16)}
+.dup-tag.repeat{color:#e0c06a;background:rgba(223,178,92,.13)}
+.dup-tag.new{color:#7fd6a4;background:rgba(63,158,120,.15)}
+.dup-filter{color:#a89a7e;border-color:#4a3b26;background:#12100c}
+
+/* ---- spending view ---- */
+.period-btn{background:#12100c;border-color:#4a3b26;color:#a89a7e}
+.period-btn:hover{border-color:#dfb25c;color:#f3d9a1}
+.period-btn.active{background:linear-gradient(135deg,#dfb25c,#a5822f);border-color:#dfb25c;color:#1a1208}
+.spending-card{background:linear-gradient(160deg,#12100c,#0f0d09);border-color:#2e261a;box-shadow:0 10px 26px rgba(0,0,0,.35)}
+.spending-card.warning{border-color:#5a4a24;background:linear-gradient(160deg,#1d1610,#150f0a)}
+.sc-label{color:#8b7d62}
+.sc-value{color:#f3d9a1}
+.sc-delta.positive,.delta-pos{color:#6ecfa0}
+.sc-delta.negative,.delta-neg{color:#ef8a6a}
+.sc-meta{color:#8b7d62}
+.category-row{border-bottom-color:#2b2318}
+.cat-info strong{color:#e9dfc6}
+.cat-info small{color:#8b7d62}
+.cat-bar{background:#241d12}
+.cat-fill{background:linear-gradient(90deg,#b62026,#dfb25c)}
+.cat-amount b{color:#e9dfc6}
+.cat-amount small{color:#8b7d62}
+.top-expense-row{border-bottom-color:#2b2318}
+.te-date{color:#8b7d62}
+.te-info strong{color:#e9dfc6}
+.te-info small{color:#8b7d62}
+.te-amount{color:#f0906b}
+.trend-label{color:#8b7d62}
+.trend-visual{background:#241d12}
+.trend-fill{background:linear-gradient(90deg,#b62026,#dfb25c)}
+.trend-visual span{color:#e9dfc6;background:rgba(15,13,9,.7)}
+.trend-insight{color:#a89a7e;background:rgba(223,178,92,.05);border:1px solid #2e261a}
+
+/* ---- investment performance ---- */
+.m-balance .inv-gain{color:#8b7d62}
+.inv-gain.pos{color:#6ecfa0}
+.inv-gain.neg{color:#ef8a6a}
+
+/* ---- more grid ---- */
+.more-card{background:linear-gradient(160deg,#12100c,#0f0d09);border-color:#2e261a;box-shadow:0 10px 26px rgba(0,0,0,.35)}
+.more-card:hover{border-color:#6a5420;box-shadow:0 14px 34px rgba(0,0,0,.5)}
+.more-icon{background:rgba(223,178,92,.12);color:#dfb25c}
+.more-card h3{color:#e9dfc6}
+.more-card p{color:#8b7d62}
