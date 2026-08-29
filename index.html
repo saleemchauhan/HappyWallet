@@ -25,10 +25,10 @@
         <a class="brand" href="#"><span class="brand-mark">H</span><span>Happy Wallet</span></a>
         <nav class="nav-links">
           <a class="active" href="#" data-view="overview"><span>⌂</span> Overview</a>
+          <a href="#" data-view="spending"><span>◈</span> Spending</a>
           <a href="#" data-view="cashflow"><span>◔</span> Cash flow</a>
           <a href="#" data-view="manage"><span>◉</span> Manage</a>
-          <a href="#" data-view="statements"><span>▩</span> Statements</a>
-          <a href="#" data-view="advice"><span>✦</span> Advice</a>
+          <a href="#" data-view="more"><span>⋯</span> More</a>
         </nav>
         <div class="sidebar-bottom">
           <button class="text-button" id="signOut" type="button">Sign out</button>
@@ -145,6 +145,52 @@
           </div>
         </section>
 
+        <!-- Spending view -->
+        <section class="page-content" id="view-spending" hidden>
+          <div class="eyebrow">SPENDING ANALYSIS</div>
+          <div class="title-row"><div><h1>Where your money goes</h1><p class="subtitle">Understand your spending patterns and identify opportunities to save.</p></div></div>
+
+          <div class="spending-period">
+            <button class="period-btn active" data-period="30">Last 30 days</button>
+            <button class="period-btn" data-period="90">Last 3 months</button>
+            <button class="period-btn" data-period="365">Last year</button>
+          </div>
+
+          <div class="spending-summary" id="spendingSummary" aria-live="polite"></div>
+
+          <article class="panel">
+            <div class="panel-header"><div><h2>Spending by category</h2><p>Breakdown of your outgoing transactions.</p></div></div>
+            <div id="categoryBreakdown" aria-live="polite"></div>
+          </article>
+
+          <article class="panel">
+            <div class="panel-header"><div><h2>Top expenses</h2><p>Your largest transactions this period.</p></div></div>
+            <div id="topExpenses" aria-live="polite"></div>
+          </article>
+
+          <article class="panel">
+            <div class="panel-header"><div><h2>Spending trends</h2><p>How your spending compares over time.</p></div></div>
+            <div id="spendingTrends" aria-live="polite"></div>
+          </article>
+        </section>
+
+        <!-- More menu view -->
+        <section class="page-content" id="view-more" hidden>
+          <div class="eyebrow">MORE</div>
+          <div class="title-row"><div><h1>Additional features</h1><p class="subtitle">Statements, advice, and settings.</p></div></div>
+
+          <div class="more-grid">
+            <button class="more-card" data-more-nav="statements">
+              <span class="more-icon">▩</span>
+              <div><h3>Statements</h3><p>Import CSV bank statements and review transaction history.</p></div>
+            </button>
+            <button class="more-card" data-more-nav="advice">
+              <span class="more-icon">✦</span>
+              <div><h3>AI Advice</h3><p>Get personalized financial insights and recommendations.</p></div>
+            </button>
+          </div>
+        </section>
+
         <!-- Statement import page -->
         <section class="page-content" id="view-statements" hidden>
           <div class="eyebrow">STATEMENT IMPORT</div>
@@ -196,10 +242,10 @@
 
     <nav class="bottom-nav" aria-label="Mobile navigation">
       <a class="active" href="#" data-view="overview"><span>⌂</span><span>Overview</span></a>
+      <a href="#" data-view="spending"><span>◈</span><span>Spending</span></a>
       <a href="#" data-view="cashflow"><span>◔</span><span>Cash flow</span></a>
       <a href="#" data-view="manage"><span>◉</span><span>Manage</span></a>
-      <a href="#" data-view="statements"><span>▩</span><span>Statements</span></a>
-      <a href="#" data-view="advice"><span>✦</span><span>Advice</span></a>
+      <a href="#" data-view="more"><span>⋯</span><span>More</span></a>
     </nav>
 
     <!-- Account modal (add + edit) -->

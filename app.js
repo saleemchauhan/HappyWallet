@@ -221,6 +221,50 @@ function monthlyBuckets(account, months) {
 
 /* ----------------------------------------------------------- overview */
 
+function getSnapshot() {
+  const currencies = new Set();
+  DB.accounts.filter(a => a.verification_status !== 'archived').forEach(a => currencies.add(a.currency));
+  DB.investments.filter(i => i.verification_status !== 'archived').forEach(i => currencies.add(i.currency));
+  
+  const perCur = {};
+  [...currencies].forEach(c => {
+    perCur[c] = {
+      cash: DB.accounts.filter(a => a.verification_status === 'verified' && a.currency === c).reduce((s, a) => s + Number(a.balance), 0),
+      invested: DB.investments.filter(i => i.verification_status === 'verified' && i.currency === c).reduce((s, i) => s + Number(i.current_value), 0)
+    };
+  });
+  
+  const gbpTotal = [...currencies].reduce((s, c) => s + toGbp(perCur[c].cash + perCur[c].invested, c), 0);
+  
+  return {
+    date: todayISO(),
+    netWorth: gbpTotal,
+    perCurrency: perCur
+  };
+}
+
+function getPreviousSnapshot() {
+  try {
+    const stored = localStorage.getItem('hw_snapshots');
+    if (!stored) return null;
+    const snapshots = JSON.parse(stored);
+    const thirtyDaysAgo = iso(addDays(startOfToday(), -30));
+    const closest = snapshots.filter(s => s.date <= thirtyDaysAgo).sort((a, b) => b.date.localeCompare(a.date))[0];
+    return closest || null;
+  } catch { return null; }
+}
+
+function saveSnapshot(snapshot) {
+  try {
+    const stored = localStorage.getItem('hw_snapshots');
+    let snapshots = stored ? JSON.parse(stored) : [];
+    snapshots = snapshots.filter(s => s.date !== snapshot.date);
+    snapshots.push(snapshot);
+    snapshots = snapshots.sort((a, b) => b.date.localeCompare(a.date)).slice(0, 90);
+    localStorage.setItem('hw_snapshots', JSON.stringify(snapshots));
+  } catch {}
+}
+
 function renderOverview() {
   const currencies = new Set();
   DB.accounts.filter(a => a.verification_status !== 'archived').forEach(a => currencies.add(a.currency));
@@ -246,17 +290,37 @@ function renderOverview() {
     };
   });
   const gbpTotal = [...currencies].reduce((s, c) => s + toGbp(perCur[c].cash + perCur[c].invested, c), 0);
+  
+  const currentSnapshot = getSnapshot();
+  const prevSnapshot = getPreviousSnapshot();
+  
+  const netWorthDelta = prevSnapshot ? gbpTotal - prevSnapshot.netWorth : 0;
+  const netWorthDeltaPct = prevSnapshot && prevSnapshot.netWorth > 0 ? (netWorthDelta / prevSnapshot.netWorth * 100) : 0;
+  
   $('netWorthTotal').hidden = !currencies.size;
   if (currencies.size) {
-    $('netWorthTotal').innerHTML = `<div class="net-label">Total net worth <span class="net-conv">converted to £ using ${FX.live ? `ECB rates · ${FX.date}` : 'cached rates (offline)'}</span></div><div class="net-value">${fmt(gbpTotal, 'GBP', 0)}</div>`;
+    const deltaHtml = prevSnapshot ? `<span class="net-delta ${netWorthDelta >= 0 ? 'positive' : 'negative'}">${netWorthDelta >= 0 ? '↑' : '↓'} ${fmt(Math.abs(netWorthDelta), 'GBP', 0)} (${Math.abs(netWorthDeltaPct).toFixed(1)}%) vs last month</span>` : '';
+    $('netWorthTotal').innerHTML = `<div class="net-label">Total net worth <span class="net-conv">converted to £ using ${FX.live ? `ECB rates · ${FX.date}` : 'cached rates (offline)'}</span></div><div class="net-value">${fmt(gbpTotal, 'GBP', 0)}${deltaHtml}</div>`;
   }
-
+  
+  saveSnapshot(currentSnapshot);
+  
   $('currencyGrid').replaceChildren();
   [...currencies].forEach(c => {
     const { cash, invested } = perCur[c];
+    const total = cash + invested;
+    
+    const prevCash = prevSnapshot && prevSnapshot.perCurrency[c] ? prevSnapshot.perCurrency[c].cash : 0;
+    const prevInvested = prevSnapshot && prevSnapshot.perCurrency[c] ? prevSnapshot.perCurrency[c].invested : 0;
+    const prevTotal = prevCash + prevInvested;
+    
+    const cashDelta = cash - prevCash;
+    const investedDelta = invested - prevInvested;
+    const totalDelta = total - prevTotal;
+    
     const card = document.createElement('article');
     card.className = 'currency-card' + (c === 'EUR' ? ' primary' : '');
-    card.innerHTML = `<div class="currency-head"><span class="cc-flag">${c}</span><span class="cc-name">${esc(c === 'EUR' ? 'Euro' : c === 'GBP' ? 'Pound sterling' : c)}</span></div><div class="cc-net">${fmt(cash + invested, c)}<small>net worth</small></div><div class="cc-lines"><span>Cash & equivalents</span><b>${fmt(cash, c)}</b></div><div class="cc-lines"><span>Invested & pensions</span><b>${fmt(invested, c)}</b></div>`;
+    card.innerHTML = `<div class="currency-head"><span class="cc-flag">${c}</span><span class="cc-name">${esc(c === 'EUR' ? 'Euro' : c === 'GBP' ? 'Pound sterling' : c)}</span></div><div class="cc-net">${fmt(total, c)}${prevSnapshot && totalDelta !== 0 ? ` <span class="cc-delta ${totalDelta >= 0 ? 'pos' : 'neg'}">${totalDelta >= 0 ? '↑' : '↓'}${fmt(Math.abs(totalDelta), c, 0)}</span>` : ''}<small>net worth</small></div><div class="cc-lines"><span>Cash & equivalents</span><b>${fmt(cash, c)}${prevSnapshot && cashDelta !== 0 ? ` <small class="${cashDelta >= 0 ? 'delta-pos' : 'delta-neg'}">${cashDelta >= 0 ? '+' : ''}${fmt(cashDelta, c, 0)}</small>` : ''}</b></div><div class="cc-lines"><span>Invested & pensions</span><b>${fmt(invested, c)}${prevSnapshot && investedDelta !== 0 ? ` <small class="${investedDelta >= 0 ? 'delta-pos' : 'delta-neg'}">${investedDelta >= 0 ? '+' : ''}${fmt(investedDelta, c, 0)}</small>` : ''}</b></div>`;
     $('currencyGrid').append(card);
   });
 
@@ -336,7 +400,37 @@ function renderProvidersList() {
 
 function renderCashflow() {
   const currencies = new Set(DB.accounts.filter(a => a.verification_status !== 'archived').map(a => a.currency));
+  
+  // Calculate savings metrics for the header
+  const last30Data = getSpendingData(30);
+  const savingsRate = last30Data.totalIncome > 0 ? ((last30Data.totalIncome - last30Data.totalExpense) / last30Data.totalIncome * 100) : 0;
+  const liquidCash = DB.accounts.filter(a => a.verification_status === 'verified' && a.type === 'CHECKING').reduce((s, a) => toGbp(Number(a.balance), a.currency), 0);
+  const monthlyExpense = last30Data.totalExpense;
+  const emergencyMonths = monthlyExpense > 0 ? liquidCash / monthlyExpense : 0;
+  
   $('flowSummary').replaceChildren();
+  
+  // Add savings metrics card first
+  if (last30Data.totalIncome > 0 || last30Data.totalExpense > 0) {
+    const metricsCard = document.createElement('article');
+    metricsCard.className = 'currency-card metrics-card';
+    metricsCard.innerHTML = `
+      <div class="currency-head"><span class="cc-flag">📊</span><span class="cc-name">Financial health</span></div>
+      <div class="cc-lines"><span>Savings rate (last 30 days)</span><b class="${savingsRate < 10 ? 'warn' : savingsRate < 20 ? '' : 'good'}">${savingsRate.toFixed(1)}%</b></div>
+      <div class="cc-lines"><span>Emergency fund coverage</span><b class="${emergencyMonths < 3 ? 'warn' : emergencyMonths < 6 ? '' : 'good'}">${emergencyMonths.toFixed(1)} months</b></div>
+      <small class="metrics-hint">${
+        savingsRate < 10 ? 'Aim to save 10-20% of income. ' : 
+        savingsRate < 20 ? 'Good progress! ' : 
+        'Excellent savings rate! '
+      }${
+        emergencyMonths < 3 ? 'Build 3-6 months of expenses in liquid cash.' :
+        emergencyMonths < 6 ? 'Good emergency fund. Consider 6 months coverage.' :
+        'Strong emergency fund.'
+      }</small>
+    `;
+    $('flowSummary').append(metricsCard);
+  }
+  
   [...currencies].forEach(c => {
     const f = currencyFlow(c, 90);
     const card = document.createElement('article'); card.className = 'currency-card';
@@ -393,6 +487,167 @@ function renderCashflow() {
     row.append(chip, copy, amt, actions);
     rec.append(row);
   });
+}
+
+/* ----------------------------------------------------------- spending */
+
+let spendingPeriod = 30;
+
+function getSpendingData(days) {
+  const cutoff = addDays(startOfToday(), -days);
+  const txs = DB.transactions.filter(t => parseDate(t.occurred_on) >= cutoff);
+  
+  const expenses = txs.filter(t => t.transaction_type === 'expense');
+  const income = txs.filter(t => t.transaction_type === 'income');
+  
+  const byCategory = {};
+  expenses.forEach(t => {
+    const cat = t.category || 'uncategorised';
+    if (!byCategory[cat]) byCategory[cat] = { total: 0, count: 0, transactions: [] };
+    byCategory[cat].total += Number(t.amount);
+    byCategory[cat].count++;
+    byCategory[cat].transactions.push(t);
+  });
+  
+  const totalExpense = expenses.reduce((s, t) => s + Number(t.amount), 0);
+  const totalIncome = income.reduce((s, t) => s + Number(t.amount), 0);
+  
+  return { expenses, income, byCategory, totalExpense, totalIncome, txs };
+}
+
+function renderSpending() {
+  const data = getSpendingData(spendingPeriod);
+  const prevData = getSpendingData(spendingPeriod * 2);
+  const prevPeriodExpense = prevData.expenses.filter(t => parseDate(t.occurred_on) < addDays(startOfToday(), -spendingPeriod)).reduce((s, t) => s + Number(t.amount), 0);
+  
+  const savingsRate = data.totalIncome > 0 ? ((data.totalIncome - data.totalExpense) / data.totalIncome * 100) : 0;
+  const expenseChange = prevPeriodExpense > 0 ? ((data.totalExpense - prevPeriodExpense) / prevPeriodExpense * 100) : 0;
+  
+  const avgDailyExpense = data.totalExpense / spendingPeriod;
+  
+  // Calculate emergency fund coverage
+  const liquidCash = DB.accounts.filter(a => a.verification_status === 'verified' && a.type === 'CHECKING').reduce((s, a) => toGbp(Number(a.balance), a.currency), 0);
+  const monthlyExpense = getSpendingData(30).totalExpense;
+  const emergencyMonths = monthlyExpense > 0 ? liquidCash / monthlyExpense : 0;
+  
+  const summary = $('spendingSummary');
+  summary.innerHTML = `
+    <div class="spending-cards">
+      <div class="spending-card">
+        <div class="sc-label">Total spending</div>
+        <div class="sc-value">£${data.totalExpense.toFixed(0)}</div>
+        <div class="sc-delta ${expenseChange > 0 ? 'negative' : 'positive'}">${expenseChange > 0 ? '↑' : '↓'} ${Math.abs(expenseChange).toFixed(1)}% vs previous period</div>
+      </div>
+      <div class="spending-card">
+        <div class="sc-label">Savings rate</div>
+        <div class="sc-value">${savingsRate.toFixed(1)}%</div>
+        <div class="sc-meta">${savingsRate < 10 ? 'Aim for 10-20%' : savingsRate < 20 ? 'Good progress' : 'Excellent'}</div>
+      </div>
+      <div class="spending-card">
+        <div class="sc-label">Daily average</div>
+        <div class="sc-value">£${avgDailyExpense.toFixed(0)}</div>
+        <div class="sc-meta">£${(avgDailyExpense * 7).toFixed(0)}/week · £${(avgDailyExpense * 30).toFixed(0)}/month</div>
+      </div>
+      <div class="spending-card ${emergencyMonths < 3 ? 'warning' : ''}">
+        <div class="sc-label">Emergency fund</div>
+        <div class="sc-value">${emergencyMonths.toFixed(1)} months</div>
+        <div class="sc-meta">${emergencyMonths < 3 ? 'Aim for 3-6 months' : 'Well covered'}</div>
+      </div>
+    </div>
+  `;
+  
+  const breakdown = $('categoryBreakdown');
+  breakdown.replaceChildren();
+  const categories = Object.entries(data.byCategory).sort((a, b) => b[1].total - a[1].total);
+  
+  if (!categories.length) {
+    const e = document.createElement('p');
+    e.className = 'empty';
+    e.textContent = 'No spending data yet. Import statements to see your spending breakdown.';
+    breakdown.append(e);
+  } else {
+    categories.forEach(([cat, info]) => {
+      const pct = data.totalExpense > 0 ? (info.total / data.totalExpense * 100) : 0;
+      const row = document.createElement('div');
+      row.className = 'category-row';
+      row.innerHTML = `
+        <div class="cat-info">
+          <strong>${esc(cat)}</strong>
+          <small>${info.count} transaction${info.count === 1 ? '' : 's'}</small>
+        </div>
+        <div class="cat-bar">
+          <div class="cat-fill" style="width: ${pct}%"></div>
+        </div>
+        <div class="cat-amount">
+          <b>£${info.total.toFixed(0)}</b>
+          <small>${pct.toFixed(1)}%</small>
+        </div>
+      `;
+      breakdown.append(row);
+    });
+  }
+  
+  const topExp = $('topExpenses');
+  topExp.replaceChildren();
+  const topTxs = [...data.expenses].sort((a, b) => Number(b.amount) - Number(a.amount)).slice(0, 10);
+  
+  if (!topTxs.length) {
+    const e = document.createElement('p');
+    e.className = 'empty';
+    e.textContent = 'No expenses yet.';
+    topExp.append(e);
+  } else {
+    topTxs.forEach(t => {
+      const acc = DB.accounts.find(a => a.id === t.account_id);
+      const row = document.createElement('div');
+      row.className = 'top-expense-row';
+      row.innerHTML = `
+        <div class="te-date">${t.occurred_on}</div>
+        <div class="te-info">
+          <strong>${esc(t.name)}</strong>
+          <small>${acc ? acc.name : '—'} · ${t.category || 'uncategorised'}</small>
+        </div>
+        <div class="te-amount">£${Number(t.amount).toFixed(2)}</div>
+      `;
+      topExp.append(row);
+    });
+  }
+  
+  const trends = $('spendingTrends');
+  const last30 = getSpendingData(30).totalExpense;
+  const prev30 = getSpendingData(60).expenses.filter(t => parseDate(t.occurred_on) < addDays(startOfToday(), -30)).reduce((s, t) => s + Number(t.amount), 0);
+  const prev60 = getSpendingData(90).expenses.filter(t => parseDate(t.occurred_on) < addDays(startOfToday(), -60)).reduce((s, t) => s + Number(t.amount), 0);
+  
+  trends.innerHTML = `
+    <div class="trend-comparison">
+      <div class="trend-bar">
+        <div class="trend-label">Last 30 days</div>
+        <div class="trend-visual">
+          <div class="trend-fill" style="width: 100%"></div>
+          <span>£${last30.toFixed(0)}</span>
+        </div>
+      </div>
+      <div class="trend-bar">
+        <div class="trend-label">Previous 30 days</div>
+        <div class="trend-visual">
+          <div class="trend-fill" style="width: ${prev30 > 0 ? (prev30 / last30 * 100) : 0}%"></div>
+          <span>£${prev30.toFixed(0)}</span>
+        </div>
+      </div>
+      <div class="trend-bar">
+        <div class="trend-label">30 days before that</div>
+        <div class="trend-visual">
+          <div class="trend-fill" style="width: ${prev60 > 0 && last30 > 0 ? (prev60 / last30 * 100) : 0}%"></div>
+          <span>£${prev60.toFixed(0)}</span>
+        </div>
+      </div>
+    </div>
+    <p class="trend-insight">${
+      last30 > prev30 * 1.1 ? `Your spending increased by ${((last30 - prev30) / prev30 * 100).toFixed(1)}% compared to the previous period.` :
+      last30 < prev30 * 0.9 ? `Great! You reduced spending by ${((prev30 - last30) / prev30 * 100).toFixed(1)}% compared to the previous period.` :
+      'Your spending is relatively stable compared to the previous period.'
+    }</p>
+  `;
 }
 
 /* ------------------------------------------------------------- manage */
@@ -633,7 +888,7 @@ async function startAdvice() {
 /* -------------------------------------------------------------- views */
 
 function switchView(view) {
-  ['overview', 'cashflow', 'manage', 'statements', 'advice'].forEach(v => { $('view-' + v).hidden = v !== view; });
+  ['overview', 'spending', 'cashflow', 'manage', 'statements', 'advice', 'more'].forEach(v => { $('view-' + v).hidden = v !== view; });
   document.querySelectorAll('[data-view]').forEach(el => el.classList.toggle('active', el.getAttribute('data-view') === view));
   $('viewTitle').textContent = view[0].toUpperCase() + view.slice(1);
 }
@@ -1231,6 +1486,23 @@ async function runStatementAnalysis() {
 function renderStatementResults({ rows, skipped, excluded, suggestions, anomalies }) {
   const first = rows[0].date, last = rows[rows.length - 1].date;
   const total = rows.reduce((a, r) => a + r.amount, 0);
+  
+  // Calculate spending breakdown by category
+  const byCategory = {};
+  rows.forEach(r => {
+    const cat = stmtCats[r._i] || categorise(r.payee);
+    if (r.amount < 0) {
+      if (!byCategory[cat]) byCategory[cat] = { total: 0, count: 0 };
+      byCategory[cat].total += Math.abs(r.amount);
+      byCategory[cat].count++;
+    }
+  });
+  
+  const catBreakdown = Object.entries(byCategory).sort((a, b) => b[1].total - a[1].total).slice(0, 5);
+  const catHtml = catBreakdown.length ? catBreakdown.map(([cat, info]) => 
+    `<div class="imp-cat-row"><strong>${esc(cat)}</strong><span>${fmt(info.total, statementAccount.currency)} · ${info.count} transaction${info.count === 1 ? '' : 's'}</span></div>`
+  ).join('') : '<p class="imp-hint">No expenses in this statement.</p>';
+  
   const sugHtml = suggestions.length
     ? suggestions.map((s, i) => `
       <div class="imp-item">
@@ -1245,19 +1517,20 @@ function renderStatementResults({ rows, skipped, excluded, suggestions, anomalie
     ? anomalies.map(a => `<div class="imp-item"><span class="imp-tag bad">${esc(a.tag)}</span><div style="flex:1">${esc(a.text)}</div></div>`).join('')
     : '<p class="imp-hint">No anomalies detected in this statement.</p>';
   $('sPreview').innerHTML = `
-    <div class="preview-ok">Saved — ${rows.length} transaction${rows.length === 1 ? '' : 's'} imported into ${esc(statementAccount.name)}${excluded ? ` · ${excluded} duplicate${excluded === 1 ? '' : 's'} skipped` : ''}.</div>
+    <div class="preview-ok">✓ Saved — ${rows.length} transaction${rows.length === 1 ? '' : 's'} imported into ${esc(statementAccount.name)}${excluded ? ` · ${excluded} duplicate${excluded === 1 ? '' : 's'} skipped` : ''}.</div>
     <div class="imp-summary">
       <div class="imp-stat"><b>${rows.length}</b><span>Transactions</span></div>
       <div class="imp-stat"><b>${first} → ${last}</b><span>Period</span></div>
       <div class="imp-stat"><b>${fmt(total, statementAccount.currency)}</b><span>Net movement</span></div>
       <div class="imp-stat"><b>${skipped + excluded}</b><span>Not added</span></div>
     </div>
+    <div class="imp-block"><h4>Spending breakdown</h4>${catHtml}</div>
     <div class="stmt-done">
       <button class="ghost-button" id="sAgain" type="button">Import another statement</button>
       <button class="save-button" id="sDone" type="button">Back to accounts →</button>
     </div>
-    <div class="imp-block"><h4>Suggested recurring payments (review)</h4>${sugHtml}</div>
-    <div class="imp-block"><h4>Anomalies</h4>${anomHtml}</div>`;
+    <div class="imp-block"><h4>Suggested recurring payments</h4>${sugHtml}</div>
+    <div class="imp-block"><h4>Anomalies flagged</h4>${anomHtml}</div>`;
   $('sPreview').querySelectorAll('[data-add-sug]').forEach(btn => btn.onclick = () => {
     const s = suggestions[Number(btn.dataset.addSug)];
     if (s) addSuggestionToRecurring(s, statementAccount);
@@ -1457,6 +1730,7 @@ function render() {
   renderOverview();
   renderCashflow();
   renderManage();
+  if (DB.transactions && DB.transactions.length) renderSpending();
 }
 
 /* ---------------------------------------------------------------- init */
@@ -1481,7 +1755,20 @@ document.querySelectorAll('[data-view]').forEach(el => el.onclick = e => {
   e.preventDefault();
   const v = el.getAttribute('data-view');
   if (v === 'statements') { openStatementsPage(); return; }
+  if (v === 'spending') { renderSpending(); }
   switchView(v === 'cashflow' && el.tagName === 'BUTTON' ? 'cashflow' : v);
+});
+
+document.querySelectorAll('.period-btn').forEach(btn => btn.onclick = () => {
+  spendingPeriod = Number(btn.dataset.period);
+  document.querySelectorAll('.period-btn').forEach(b => b.classList.toggle('active', b === btn));
+  renderSpending();
+});
+
+document.querySelectorAll('[data-more-nav]').forEach(btn => btn.onclick = () => {
+  const target = btn.dataset.moreNav;
+  if (target === 'statements') openStatementsPage();
+  else if (target === 'advice') switchView('advice');
 });
 
 document.querySelectorAll('.manage-tabs button').forEach(b => b.onclick = () => switchManageTab(b.dataset.tab));
