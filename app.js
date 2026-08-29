@@ -428,7 +428,7 @@ function renderManageAccounts() {
     const bal = document.createElement('span'); bal.className = 'm-balance'; bal.textContent = fmt(a.balance, a.currency);
     const actions = document.createElement('div'); actions.className = 'm-actions';
     const ed = document.createElement('button'); ed.textContent = 'Edit'; ed.onclick = () => openAccountModal(a);
-    const st = document.createElement('button'); st.textContent = 'Statement'; st.onclick = () => openStatementModal(a);
+    const st = document.createElement('button'); st.textContent = 'Statement'; st.onclick = () => openStatementsPage(a);
     actions.append(ed, st);
     if (a.verification_status === 'draft') { const v = document.createElement('button'); v.className = 'verify'; v.textContent = 'Verify'; v.onclick = () => setVerified('account', a); actions.append(v); }
     const del = document.createElement('button'); del.className = 'delete'; del.textContent = 'Delete'; del.onclick = () => deleteRow('account', a);
@@ -633,7 +633,7 @@ async function startAdvice() {
 /* -------------------------------------------------------------- views */
 
 function switchView(view) {
-  ['overview', 'cashflow', 'manage', 'advice'].forEach(v => { $('view-' + v).hidden = v !== view; });
+  ['overview', 'cashflow', 'manage', 'statements', 'advice'].forEach(v => { $('view-' + v).hidden = v !== view; });
   document.querySelectorAll('[data-view]').forEach(el => el.classList.toggle('active', el.getAttribute('data-view') === view));
   $('viewTitle').textContent = view[0].toUpperCase() + view.slice(1);
 }
@@ -642,7 +642,7 @@ function switchView(view) {
 
 function openModal(id) { $(id).classList.add('show'); $(id).setAttribute('aria-hidden', 'false'); }
 function closeModal(id) { $(id).classList.remove('show'); $(id).setAttribute('aria-hidden', 'true'); }
-function closeAllModals() { ['accountModal', 'investmentModal', 'recurringModal', 'transferModal', 'statementModal'].forEach(closeModal); }
+function closeAllModals() { ['accountModal', 'investmentModal', 'recurringModal', 'transferModal'].forEach(closeModal); }
 
 function accountOptions(selectedId, excludeId) {
   return DB.accounts.filter(a => a.verification_status !== 'archived' && a.id !== excludeId)
@@ -844,6 +844,7 @@ async function saveTransfer() {
 let statementAccount = null;
 let sCsvText = '';
 let stmtPreview = null;
+let stmtCats = [];
 
 const normPayee = s => String(s || '').toLowerCase().trim().replace(/\s+/g, ' ').replace(/[.,'";:-]+$/g, '').trim();
 
@@ -1058,18 +1059,24 @@ function detectAnomalies(txs, account) {
   return anom;
 }
 
-function openStatementModal(account) {
+function openStatementsPage(account) {
   statementAccount = account;
+  $('sAccount').value = `${account.name} · ${account.currency}`;
+  $('stmtStage').hidden = false;
+  resetStatementPage();
+  switchView('statements');
+}
+
+function resetStatementPage() {
   sCsvText = '';
   stmtPreview = null;
-  $('sAccount').value = `${account.name} · ${account.currency}`;
-  $('sFile').value = '';
+  stmtCats = [];
+  const file = $('sFile');
+  if (file) file.value = '';
+  $('sZone').classList.remove('done');
   $('sFileMain').textContent = 'Choose a CSV statement file';
-  $('sFileMeta').textContent = 'or drag & drop it here — headers: Date, Description, Amount';
+  $('sFileMeta').textContent = 'or drag & drop it here — CSV with headers: Date, Description, Amount';
   $('sPreview').innerHTML = '';
-  $('sAnalyze').disabled = true;
-  $('sResults').innerHTML = '<p class="empty">Pick a CSV statement to preview it, then save & analyse.</p>';
-  openModal('statementModal');
 }
 
 const sizeText = b => b < 1024 ? `${b} B` : b < 1048576 ? `${(b / 1024).toFixed(1)} KB` : `${(b / 1048576).toFixed(1)} MB`;
@@ -1077,37 +1084,46 @@ const sizeText = b => b < 1024 ? `${b} B` : b < 1048576 ? `${(b / 1024).toFixed(
 function renderStatementPreview(text, name, size) {
   const pane = $('sPreview');
   const { rows, skipped } = readStatementRows(text, statementAccount);
-  const btn = $('sAnalyze');
   $('sFileMain').textContent = name;
   $('sFileMeta').textContent = `${sizeText(size)} · parsed ${rows.length} transaction${rows.length === 1 ? '' : 's'}`;
+  $('sZone').classList.add('done');
   if (!rows.length) {
     stmtPreview = null;
-    btn.disabled = true;
+    stmtCats = [];
     pane.innerHTML = '<div class="preview-warn">No transactions could be read. Expected CSV columns: <b>Date, Description, Amount</b> — one row per transaction, <b>Amount</b> signed (negative = debits, positive = credits). Debit/Credit column layouts, Dutch (Af/Bij, €) and semicolon-separated exports are understood too.</div>';
     return;
   }
   stmtPreview = { rows, skipped };
-  btn.disabled = false;
+  stmtCats = rows.map(() => '');
   const total = rows.reduce((a, r) => a + r.amount, 0);
-  const cats = {};
-  rows.forEach(r => { const c = categorise(r.payee); cats[c] = (cats[c] || 0) + 1; });
-  const catChips = Object.entries(cats).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([c, n]) => `<span class="preview-chip">${esc(c)} <b>${n}</b></span>`).join('');
-  const head = rows.slice(0, 12).map(r => `<tr><td>${esc(r.date)}</td><td>${esc(r.payee)}</td><td class="num">${fmt(r.amount, statementAccount.currency, 2)}</td><td>${esc(categorise(r.payee))}</td></tr>`).join('');
+  const body = rows.map((r, i) => `
+    <tr>
+      <td class="nowrap">${esc(r.date)}</td>
+      <td>${esc(r.payee)}</td>
+      <td class="num">${fmt(r.amount, statementAccount.currency, 2)}</td>
+      <td class="cat"><select class="cat-select" data-idx="${i}" aria-label="Category for ${esc(r.payee)}">${categoryOptions(categorise(r.payee))}</select></td>
+    </tr>`).join('');
   pane.innerHTML = `
-    <div class="preview-head"><h4>Preview</h4>
-      <p class="preview-file">${esc(name)} · ${sizeText(size)} · ${rows.length} transaction${rows.length === 1 ? '' : 's'}${skipped ? ` · ${skipped} row${skipped === 1 ? '' : 's'} skipped` : ''}</p></div>
     <div class="preview-chips">
       <span class="preview-chip">Period <b>${rows[0].date} → ${rows[rows.length - 1].date}</b></span>
       <span class="preview-chip">Net <b>${fmt(total, statementAccount.currency)}</b></span>
-      ${skipped ? `<span class="preview-chip warn">${skipped} row${skipped === 1 ? '' : 's'} unreadable</span>` : ''}
+      <span class="preview-chip">${rows.length} transaction${rows.length === 1 ? '' : 's'}</span>
+      ${skipped ? `<span class="preview-chip warn">${skipped} row${skipped === 1 ? '' : 's'} skipped</span>` : ''}
     </div>
-    ${catChips ? `<div class="preview-chips">${catChips}</div>` : ''}
-    <div class="preview-table-wrap"><table class="preview-table"><thead><tr><th>Date</th><th>Description</th><th class="num">Amount</th><th>Category</th></tr></thead><tbody>${head}</tbody></table></div>
-    ${rows.length > 12 ? `<p class="imp-hint">…and ${rows.length - 12} more — all will be saved with the categories above; fix any row in the review list after saving.</p>` : ''}`;
+    <p class="imp-hint">Categories are auto-assigned; change any in the list below before saving.</p>
+    <div class="preview-table-wrap"><table class="preview-table"><thead><tr><th>Date</th><th>Description</th><th class="num">Amount</th><th>Category</th></tr></thead><tbody>${body}</tbody></table></div>
+    <div class="stmt-actions">
+      <button class="save-button" id="sSave" disabled>Save ${rows.length} transaction${rows.length === 1 ? '' : 's'} →</button>
+      <button class="ghost-button" id="sReset" type="button">Clear</button>
+    </div>`;
+  pane.querySelectorAll('[data-idx]').forEach(sel => sel.onchange = () => { stmtCats[Number(sel.dataset.idx)] = sel.value; });
+  $('sSave').disabled = false;
+  $('sSave').onclick = runStatementAnalysis;
+  $('sReset').onclick = resetStatementPage;
 }
 
 async function runStatementAnalysis() {
-  const btn = $('sAnalyze');
+  const btn = $('sSave');
   if (!statementAccount || !stmtPreview || !stmtPreview.rows.length) return toast('Choose a CSV statement file first.');
   const { rows, skipped } = stmtPreview;
   rows.sort((a, b) => a.date < b.date ? -1 : 1);
@@ -1118,31 +1134,31 @@ async function runStatementAnalysis() {
   btn.textContent = 'Saving…';
   try {
     const user = (await supabase.auth.getUser()).data.user.id;
-    const batch = rows.map(r => ({
+    const batch = rows.map((r, i) => ({
       user_id: user, account_id: statementAccount.id,
       name: r.payee.slice(0, 200),
       amount: Math.abs(r.amount),
       currency: statementAccount.currency,
       transaction_type: r.amount < 0 ? 'expense' : 'income',
-      category: categorise(r.payee),
+      category: stmtCats[i] || categorise(r.payee),
       occurred_on: r.date,
       is_imported: true,
       verification_status: 'verified'
     }));
     const { data: saved, error } = await supabase.from('transactions').insert(batch).select('id,name,amount,currency,category,occurred_on,transaction_type');
     if (error) return toast(`Could not save statement transactions: ${error.message}`);
-    btn.textContent = orig;
     stmtPreview = null;
-    $('sPreview').innerHTML = '<div class="preview-ok">Saved — full analysis below.</div>';
+    stmtCats = [];
+    $('stmtStage').hidden = true;
     toast(`Imported ${rows.length} transaction${rows.length === 1 ? '' : 's'}${skipped ? ` · ${skipped} row${skipped === 1 ? '' : 's'} skipped` : ''}.`);
     await refresh();
-    renderStatementResults({ rows, skipped, suggestions, anomalies, saved });
+    renderStatementResults({ rows, skipped, suggestions, anomalies });
   } finally {
     if (stmtPreview) { btn.disabled = false; btn.textContent = orig; }
   }
 }
 
-function renderStatementResults({ rows, skipped, suggestions, anomalies, saved }) {
+function renderStatementResults({ rows, skipped, suggestions, anomalies }) {
   const first = rows[0].date, last = rows[rows.length - 1].date;
   const total = rows.reduce((a, r) => a + r.amount, 0);
   const sugHtml = suggestions.length
@@ -1158,28 +1174,26 @@ function renderStatementResults({ rows, skipped, suggestions, anomalies, saved }
   const anomHtml = anomalies.length
     ? anomalies.map(a => `<div class="imp-item"><span class="imp-tag bad">${esc(a.tag)}</span><div style="flex:1">${esc(a.text)}</div></div>`).join('')
     : '<p class="imp-hint">No anomalies detected in this statement.</p>';
-  const catHtml = saved && saved.length
-    ? `<div class="cat-review">${saved.map(t => `
-      <div class="cat-row">
-        <div class="cat-meta"><b>${esc(t.name)}</b><small>${t.occurred_on} · ${fmt(Math.abs(Number(t.amount)), t.currency, 2)} ${t.transaction_type === 'income' ? 'in' : 'out'}</small></div>
-        <select class="cat-select" data-cat-id="${t.id}" aria-label="Category for ${esc(t.name)}">${categoryOptions(t.category)}</select>
-      </div>`).join('')}</div>`
-    : '';
-  $('sResults').innerHTML = `
+  $('sPreview').innerHTML = `
+    <div class="preview-ok">Saved — ${rows.length} transaction${rows.length === 1 ? '' : 's'} imported into ${esc(statementAccount.name)}.</div>
     <div class="imp-summary">
       <div class="imp-stat"><b>${rows.length}</b><span>Transactions</span></div>
       <div class="imp-stat"><b>${first} → ${last}</b><span>Period</span></div>
       <div class="imp-stat"><b>${fmt(total, statementAccount.currency)}</b><span>Net movement</span></div>
       <div class="imp-stat"><b>${skipped}</b><span>Skipped</span></div>
     </div>
-    ${catHtml ? `<div class="imp-block"><h4>Category review <span class="imp-hint">— auto-classified first pass, adjust where needed (saves instantly)</span></h4>${catHtml}</div>` : ''}
+    <div class="stmt-done">
+      <button class="ghost-button" id="sAgain" type="button">Import another statement</button>
+      <button class="save-button" id="sDone" type="button">Back to accounts →</button>
+    </div>
     <div class="imp-block"><h4>Suggested recurring payments (review)</h4>${sugHtml}</div>
     <div class="imp-block"><h4>Anomalies</h4>${anomHtml}</div>`;
-  $('sResults').querySelectorAll('[data-add-sug]').forEach(btn => btn.onclick = () => {
+  $('sPreview').querySelectorAll('[data-add-sug]').forEach(btn => btn.onclick = () => {
     const s = suggestions[Number(btn.dataset.addSug)];
     if (s) addSuggestionToRecurring(s, statementAccount);
   });
-  $('sResults').querySelectorAll('[data-cat-id]').forEach(sel => sel.onchange = () => updateCategory(sel.dataset.catId, sel.value));
+  $('sAgain').onclick = () => { $('stmtStage').hidden = false; resetStatementPage(); };
+  $('sDone').onclick = () => switchView('manage');
 }
 
 function addSuggestionToRecurring(sug, account) {
@@ -1289,8 +1303,8 @@ $('sFile').onchange = e => {
   };
   reader.readAsText(f);
 };
-(() => {
-  const zone = $('sFile').parentElement;
+(async () => {
+  const zone = $('sZone');
   if (!zone || !window.DataTransfer) return;
   const mark = on => zone.classList.toggle('dragover', on);
   zone.addEventListener('dragover', e => { e.preventDefault(); mark(true); });
@@ -1308,7 +1322,7 @@ $('sFile').onchange = e => {
     } catch (_) { /* browser without DataTransfer — picker only */ }
   });
 })();
-$('sAnalyze').onclick = runStatementAnalysis;
+$('sBack').onclick = () => switchView('manage');
 
 $('adviceAnalyse').onclick = startAdvice;
 $('adviceSend').onclick = () => sendAdvice();

@@ -228,26 +228,29 @@
       </div>
     </section></div>
 
-    <!-- Statement import modal -->
-    <div class="modal-backdrop" id="statementModal" aria-hidden="true"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="statementModalTitle">
-      <button class="close" data-close="statementModal" aria-label="Close">×</button>
-      <div class="modal-icon">▤</div>
-      <p class="eyebrow">STATEMENT</p><h2 id="statementModalTitle">Import statement</h2>
-      <div class="form-area show">
-        <div class="edit-grid">
-          <label>Account<input id="sAccount" type="text" disabled /></label>
-        </div>
-        <label class="upload-zone" for="sFile">
-          <span class="upload-ico">▤</span>
-          <span class="upload-main" id="sFileMain">Choose a CSV statement file</span>
-          <span class="upload-sub" id="sFileMeta">or drag &amp; drop it here — headers: Date, Description, Amount</span>
-          <input id="sFile" type="file" accept=".csv,text/csv" />
-        </label>
-        <button class="save-button" id="sAnalyze" disabled>Analyze statement</button>
-        <div id="sPreview"></div>
-        <div id="sResults"><p class="empty">Pick a CSV statement to preview it, then save &amp; analyse.</p></div>
+    <!-- Statement import page -->
+    <section class="page-content" id="view-statements" hidden>
+      <div class="eyebrow">STATEMENT IMPORT</div>
+      <div class="title-row">
+        <div><h1>Import a statement</h1><p class="subtitle">Upload your CSV bank statement, review the transactions and their categories, then save it.</p></div>
+        <button class="back-top" id="sBack" type="button">← Accounts</button>
       </div>
-    </section></div>
+
+      <article class="panel">
+        <div id="stmtStage">
+          <div class="edit-grid">
+            <label>Account<input id="sAccount" type="text" disabled /></label>
+          </div>
+          <label class="upload-zone" for="sFile" id="sZone">
+            <span class="upload-ico">⇪</span>
+            <span class="upload-main" id="sFileMain">Choose a CSV statement file</span>
+            <span class="upload-sub" id="sFileMeta">or drag &amp; drop it here — CSV with headers: Date, Description, Amount</span>
+            <input id="sFile" type="file" accept=".csv,text/csv" />
+          </label>
+        </div>
+        <div id="sPreview"></div>
+      </article>
+    </section>
 
     <script type="module" src="app.js"></script>
   </body>
