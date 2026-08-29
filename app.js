@@ -845,6 +845,12 @@ let statementAccount = null;
 let sCsvText = '';
 let stmtPreview = null;
 let stmtCats = [];
+let histSort = { key: 'date', dir: 1 };
+let histQ = '';
+let histAccount = 'all';
+let histCategory = 'all';
+let histSel = new Set();
+let histBulkCat = '';
 
 const normPayee = s => String(s || '').toLowerCase().trim().replace(/\s+/g, ' ').replace(/[.,'";:-]+$/g, '').trim();
 
@@ -1062,9 +1068,17 @@ function detectAnomalies(txs, account) {
 function openStatementsPage(account) {
   statementAccount = account;
   $('sAccount').value = `${account.name} · ${account.currency}`;
+  switchStmtTab('import');
   $('stmtStage').hidden = false;
   resetStatementPage();
   switchView('statements');
+}
+
+function switchStmtTab(tab) {
+  document.querySelectorAll('[data-stmt-tab]').forEach(b => b.classList.toggle('active', b.dataset.stmtTab === tab));
+  $('stmtImportPanel').hidden = tab !== 'import';
+  $('stmtHistoryPanel').hidden = tab !== 'history';
+  if (tab === 'history') renderStatementHistory();
 }
 
 function resetStatementPage() {
@@ -1196,6 +1210,112 @@ function renderStatementResults({ rows, skipped, suggestions, anomalies }) {
   $('sDone').onclick = () => switchView('manage');
 }
 
+/* --------------------------- statement history --------------------------- */
+
+function histRows() {
+  const accName = new Map((DB.accounts || []).map(a => [a.id, a.name]));
+  return (DB.transactions || [])
+    .filter(t => t.is_imported)
+    .map(t => ({
+      id: t.id,
+      date: t.occurred_on,
+      name: t.name,
+      amount: Number(t.amount),
+      type: t.transaction_type,
+      currency: t.currency,
+      category: t.category || 'uncategorised',
+      account: accName.get(t.account_id) || '—'
+    }));
+}
+
+function histMatches(t) {
+  if (histAccount !== 'all' && t.account !== histAccount) return false;
+  if (histCategory !== 'all' && t.category !== histCategory) return false;
+  if (histQ) {
+    const hay = [t.name, t.date, t.category, t.account, t.amount.toFixed(2), t.type].join(' ').toLowerCase();
+    if (!hay.includes(histQ)) return false;
+  }
+  return true;
+}
+
+function histCompare(a, b) {
+  const k = histSort.key;
+  let x = a[k], y = b[k];
+  if (k === 'amount') { x = a.type === 'expense' ? -x : +x; y = b.type === 'expense' ? -y : +y; }
+  else { x = String(x).toLowerCase(); y = String(y).toLowerCase(); }
+  return x < y ? -histSort.dir : x > y ? histSort.dir : 0;
+}
+
+function renderStatementHistory() {
+  const all = histRows();
+  const rows = all.filter(histMatches).sort(histCompare);
+  const pos = $('histWrap') ? $('histWrap').scrollTop : 0;
+
+  const accSel = $('hAccount'), catSel = $('hCategory');
+  accSel.innerHTML = '<option value="all">All accounts</option>' + (DB.accounts || []).map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('');
+  accSel.value = histAccount;
+  if (accSel.value !== histAccount) { histAccount = 'all'; accSel.value = 'all'; }
+  catSel.innerHTML = '<option value="all">All categories</option>' + CATEGORIES.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+  catSel.value = histCategory;
+  if (catSel.value !== histCategory) { histCategory = 'all'; catSel.value = 'all'; }
+
+  if ($('hBulkCat')) histBulkCat = $('hBulkCat').value;
+  const arrow = k => (histSort.key === k ? (histSort.dir > 0 ? ' ▲' : ' ▼') : '');
+  const sortBtn = (k, label) => `<button class="sort-btn" data-sort="${k}" type="button">${label}${arrow(k)}</button>`;
+  $('histHead').innerHTML = `<tr>
+    <th class="col-check"><input type="checkbox" id="hSelAll" data-selall aria-label="Select all rows"${rows.length && rows.every(r => histSel.has(r.id)) ? ' checked' : ''} /></th>
+    <th>${sortBtn('date', 'Date')}</th>
+    <th>${sortBtn('name', 'Description')}</th>
+    <th class="num">${sortBtn('amount', 'Amount')}</th>
+    <th>${sortBtn('category', 'Category')}</th>
+    <th>${sortBtn('account', 'Account')}</th>
+  </tr>`;
+  $('histBody').innerHTML = rows.length
+    ? rows.map(t => `<tr ${histSel.has(t.id) ? 'class="sel"' : ''}>
+      <td class="col-check"><input type="checkbox" data-sel="${t.id}" aria-label="Select ${esc(t.name)}"${histSel.has(t.id) ? ' checked' : ''} /></td>
+      <td class="nowrap">${esc(t.date)}</td>
+      <td>${esc(t.name)}</td>
+      <td class="num">${fmt(t.type === 'expense' ? -t.amount : t.amount, t.currency, 2)}</td>
+      <td class="cat"><select class="cat-select" data-cat-id="${t.id}" aria-label="Category for ${esc(t.name)}">${categoryOptions(t.category)}</select></td>
+      <td>${esc(t.account)}</td>
+    </tr>`).join('')
+    : `<tr><td colspan="6" class="imp-hint">${all.length ? 'No transactions match the current filters.' : 'No imported statements yet — use “Import new statement” above.'}</td></tr>`;
+
+  const selN = [...histSel].filter(id => all.some(r => r.id === id)).length;
+  $('histToolbar').hidden = selN === 0;
+  if (selN > 0) {
+    const opt = categoryOptions(histBulkCat);
+    $('histToolbar').innerHTML = `<span class="imp-hint"><b>${selN}</b> selected</span>
+      <select class="cat-select" id="hBulkCat" aria-label="Bulk category">${opt}</select>
+      <button class="save-button" data-bulk-apply type="button">Apply category</button>
+      <button class="ghost-button" data-bulk-clear type="button">Clear selection</button>`;
+  }
+  $('histCount').textContent = `Showing ${rows.length} of ${all.length} imported transaction${all.length === 1 ? '' : 's'}. Pick rows to bulk-update their category.`;
+  $('histWrap').scrollTop = pos;
+}
+
+async function saveCategory(id, cat) {
+  const row = (DB.transactions || []).find(t => t.id === id);
+  if (!row || row.category === cat) return;
+  const { error } = await supabase.from('transactions').update({ category: cat }).eq('id', id);
+  if (error) return toast('Could not update category: ' + error.message);
+  row.category = cat;
+  renderStatementHistory();
+}
+
+async function applyBulkCategory() {
+  const cat = $('hBulkCat') ? $('hBulkCat').value : '';
+  const ids = [...histSel];
+  if (!ids.length) return;
+  if (!cat) return toast('Pick a category first.');
+  const { error } = await supabase.from('transactions').update({ category: cat }).in('id', ids);
+  if (error) return toast('Bulk update failed: ' + error.message);
+  toast(`Updated ${ids.length} transaction${ids.length === 1 ? '' : 's'} to ${cat}.`);
+  histSel.clear();
+  await refresh();
+  renderStatementHistory();
+}
+
 function addSuggestionToRecurring(sug, account) {
   editing = { kind: null, id: null, row: null };
   $('recurringModalTitle').textContent = 'Add scheduled payment (from statement)';
@@ -1323,6 +1443,34 @@ $('sFile').onchange = e => {
   });
 })();
 $('sBack').onclick = () => switchView('manage');
+document.querySelectorAll('[data-stmt-tab]').forEach(b => b.onclick = () => switchStmtTab(b.dataset.stmtTab));
+$('hSearch').oninput = e => { histQ = (e.target.value || '').trim().toLowerCase(); renderStatementHistory(); };
+$('hAccount').onchange = e => { histAccount = e.target.value; renderStatementHistory(); };
+$('hCategory').onchange = e => { histCategory = e.target.value; renderStatementHistory(); };
+$('stmtHistoryPanel').addEventListener('change', e => {
+  if (e.target.matches('[data-sel]')) {
+    if (e.target.checked) histSel.add(e.target.dataset.sel); else histSel.delete(e.target.dataset.sel);
+    renderStatementHistory();
+  } else if (e.target.matches('[data-cat-id]')) {
+    saveCategory(e.target.dataset.catId, e.target.value);
+  }
+});
+$('stmtHistoryPanel').addEventListener('click', e => {
+  if (e.target.matches('[data-sort]')) {
+    const key = e.target.dataset.sort;
+    if (histSort.key === key) histSort.dir = -histSort.dir; else { histSort.key = key; histSort.dir = 1; }
+    renderStatementHistory();
+  } else if (e.target.matches('[data-selall]')) {
+    const on = e.target.checked;
+    histRows().filter(histMatches).forEach(r => (on ? histSel.add(r.id) : histSel.delete(r.id)));
+    renderStatementHistory();
+  } else if (e.target.matches('[data-bulk-apply]')) {
+    applyBulkCategory();
+  } else if (e.target.matches('[data-bulk-clear]')) {
+    histSel.clear();
+    renderStatementHistory();
+  }
+});
 
 $('adviceAnalyse').onclick = startAdvice;
 $('adviceSend').onclick = () => sendAdvice();
