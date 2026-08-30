@@ -136,6 +136,19 @@ alter table public.transactions add column if not exists account_id uuid referen
 alter table public.transactions add column if not exists is_imported boolean not null default false;
 
 -- ---------------------------------------------------------------------------
+-- hw_categories: user-managed transaction categories + auto-classify keywords
+-- ---------------------------------------------------------------------------
+create table if not exists public.hw_categories (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  name text not null,
+  keywords text not null default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (user_id, name)
+);
+
+-- ---------------------------------------------------------------------------
 -- row-level security
 -- ---------------------------------------------------------------------------
 alter table public.accounts enable row level security;
@@ -144,6 +157,7 @@ alter table public.recurring enable row level security;
 alter table public.transfers enable row level security;
 alter table public.transactions enable row level security;
 alter table public.valuations enable row level security;
+alter table public.hw_categories enable row level security;
 
 drop policy if exists "owner manages accounts" on public.accounts;
 create policy "owner manages accounts" on public.accounts for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
@@ -157,6 +171,8 @@ drop policy if exists "owner manages transactions" on public.transactions;
 create policy "owner manages transactions" on public.transactions for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 drop policy if exists "owner manages valuations" on public.valuations;
 create policy "owner manages valuations" on public.valuations for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+drop policy if exists "owner manages categories" on public.hw_categories;
+create policy "owner manages categories" on public.hw_categories for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 
 -- ---------------------------------------------------------------------------
 -- indexes
@@ -168,3 +184,4 @@ create index if not exists transfers_user_idx on public.transfers(user_id);
 create index if not exists transactions_user_date_idx on public.transactions(user_id, occurred_on desc);
 create index if not exists transactions_account_idx on public.transactions(account_id, occurred_on desc);
 create index if not exists valuations_entity_idx on public.valuations(entity_type, entity_id, recorded_on desc);
+create index if not exists hw_categories_user_idx on public.hw_categories(user_id);

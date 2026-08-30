@@ -121,6 +121,7 @@ async function fetchAll() {
   DB.transfers = await q('transfers', 'id,from_account_id,to_account_id,amount,currency,fx_rate,transferred_on,notes', 'transferred_on');
   DB.valuations = await q('valuations', 'id,entity_type,entity_id,value,recorded_on,created_at', 'recorded_on');
   DB.transactions = await q('transactions', 'id,account_id,name,amount,currency,transaction_type,category,occurred_on,is_imported', 'occurred_on');
+  await loadCategories();
 }
 
 function latestValuation(type, id) {
@@ -691,12 +692,14 @@ function switchManageTab(tab) {
   $('tab-accounts').hidden = tab !== 'accounts';
   $('tab-investments').hidden = tab !== 'investments';
   $('tab-pensions').hidden = tab !== 'pensions';
+  $('tab-categories').hidden = tab !== 'categories';
 }
 
 function renderManage() {
   renderManageAccounts();
   renderManageGrouped('manageInvestments', DB.investments.filter(i => i.account_type !== 'pension'));
   renderManageGrouped('managePensions', DB.investments.filter(i => i.account_type === 'pension'));
+  renderCategories();
 }
 
 function groupBadge(status) { const el = document.createElement('span'); el.className = `status-badge ${status}`; el.textContent = status; return el; }
@@ -1153,30 +1156,214 @@ let histBulkCat = '';
 
 const normPayee = s => String(s || '').toLowerCase().trim().replace(/\s+/g, ' ').replace(/[.,'";:-]+$/g, '').trim();
 
-const CATEGORIES = ['Groceries', 'Dining & takeaways', 'Subscriptions', 'Transport', 'Shopping', 'Bills & utilities', 'Housing', 'Health & fitness', 'Healthcare', 'Leisure', 'Income', 'Cash & transfers', 'Bank fees & charges', 'uncategorised'];
+const DEFAULT_CATEGORIES = ['Groceries', 'Dining & takeaways', 'Subscriptions', 'Transport', 'Shopping', 'Bills & utilities', 'Housing', 'Health & fitness', 'Healthcare', 'Leisure', 'Income', 'Cash & transfers', 'Bank fees & charges', 'uncategorised'];
+
+let CATEGORIES = [...DEFAULT_CATEGORIES];
+let categoriesDbAvailable = false;
+let categoryKeywords = {};
+let KEYWORD_RULES = [];
+
+const DEFAULT_RULES = [
+  [/tesco|sainsbury|asda|aldi|lidl|morrisons|waitrose|co-op|coop|iceland|supermarkt|jumbo|albert heijn|delhaize|avondwinkel|bazaar/i, 'Groceries'],
+  [/pret|starbucks|costa|cafe|restaurant|diner|deliveroo|just eat|ubereats|uber eats|takeaway|domino|mcdonald|kfc|subway|bakery|nando|greggs|wetherspoon|supper|brunch/i, 'Dining & takeaways'],
+  [/netflix|spotify|apple\.com|apple music|disney\+|prime video|youtube|now tv|audible|paramount|hbo|pixvault/i, 'Subscriptions'],
+  [/shell|esso|bp|texaco|petrol|fuel|station|trainline|ov-chipkaart|rail|bus|uber|bolt|taxi|expedia|ryanair|easyjet|klm|national express|deutsche bahn|parking|tfl|engine|garage/i, 'Transport'],
+  [/amazon|ebay|argos|ikea|zalando|asos|next|h&m|dixons|currys|department|retail|clothing|shoes|homebase|b&q|furniture|jewellery|giftshop/i, 'Shopping'],
+  [/water|electric|gas|edf|e\.on|british gas|bulb|octopus|essent|nuon|vandebron|etna|energy|broadband|virgin media|sky|ee |vodafone|three|o2|council|council tax|utilit|wifi|internet|dns/i, 'Bills & utilities'],
+  [/rent|lease|landlord|tenan|mortgage|housing|service charge|homeserve|maintenance|flat/i, 'Housing'],
+  [/gym|fitness|peloton|strava|sport|trampoline|yoga|league/i, 'Health & fitness'],
+  [/pharmac|chemist|boots|nhs|dentist|optician|hospital|surgery|physio|doctor|clinic|medicin/i, 'Healthcare'],
+  [/gift|donation|charity|cineworld|cinema|hobby|leisure|museum|ticketmaster|eventbrite|bowling|theatre/i, 'Leisure'],
+  [/fee|charge|interest|kosten|admin|advies|abo/i, 'Bank fees & charges'],
+  [/salary|wage|payroll|salaris|loon|income|pensioen/i, 'Income'],
+  [/transfer|contant|atm|cash|withdrawal|pin|overtime|spaar/i, 'Cash & transfers']
+];
+
+const parseKeywordsVal = s => String(s || '').split(/[,;]/).map(x => x.trim().toLowerCase()).filter(Boolean).join(', ');
+
+function buildKeywordRules() {
+  KEYWORD_RULES = [];
+  Object.entries(categoryKeywords).forEach(([name, kws]) => kws.forEach(kw => { if (kw.length >= 3) KEYWORD_RULES.push({ kw, name }); }));
+  KEYWORD_RULES.sort((a, b) => b.kw.length - a.kw.length);
+}
+
+function applyCategoryRows(rows) {
+  DB.categories = rows.slice().sort((a, b) => a.name.localeCompare(b.name));
+  CATEGORIES = DB.categories.map(c => c.name);
+  if (!CATEGORIES.includes('uncategorised')) CATEGORIES.push('uncategorised');
+  categoryKeywords = {};
+  DB.categories.forEach(c => { categoryKeywords[c.name] = parseKeywordsVal(c.keywords).split(',').filter(Boolean); });
+  buildKeywordRules();
+}
+
+async function seedDefaultCategories() {
+  const uid = (await supabase.auth.getUser()).data.user?.id;
+  if (!uid) return;
+  const seeded = [
+    ['Groceries', 'tesco, sainsbury, asda, aldi, lidl, morrisons, waitrose, co-op, coop, iceland, supermarkt, jumbo, albert heijn, delhaize, avondwinkel, bazaar'],
+    ['Dining & takeaways', 'pret, starbucks, costa, cafe, restaurant, diner, deliveroo, just eat, ubereats, uber eats, takeaway, domino, mcdonald, kfc, subway, bakery, nando, greggs, wetherspoon, supper, brunch'],
+    ['Subscriptions', 'netflix, spotify, apple.com, apple music, disney+, prime video, youtube, now tv, audible, paramount, hbo, pixvault'],
+    ['Transport', 'shell, esso, texaco, petrol, fuel, trainline, ov-chipkaart, rail, uber, bolt, taxi, expedia, ryanair, easyjet, klm, national express, deutsche bahn, parking, tfl, engine, garage'],
+    ['Shopping', 'amazon, ebay, argos, ikea, zalando, asos, next, h&m, dixons, currys, department, retail, clothing, shoes, homebase, b&q, furniture, jewellery, giftshop'],
+    ['Bills & utilities', 'water, electric, british gas, bulb, octopus, essent, nuon, vandebron, etna, energy, broadband, virgin media, sky, vodafone, three, council, council tax, utilit, wifi, internet, dns'],
+    ['Housing', 'rent, lease, landlord, tenan, mortgage, housing, service charge, homeserve, maintenance, flat'],
+    ['Health & fitness', 'gym, fitness, peloton, strava, sport, trampoline, yoga, league'],
+    ['Healthcare', 'pharmac, chemist, boots, nhs, dentist, optician, hospital, surgery, physio, doctor, clinic, medicin'],
+    ['Leisure', 'gift, donation, charity, cineworld, cinema, hobby, leisure, museum, ticketmaster, eventbrite, bowling, theatre'],
+    ['Income', 'salary, wage, payroll, salaris, loon, income, pensioen'],
+    ['Cash & transfers', 'transfer, contant, atm, cash, withdrawal, overtime, spaar'],
+    ['Bank fees & charges', 'fee, charge, interest, kosten, admin, advies, abo'],
+    ['uncategorised', '']
+  ];
+  try { await supabase.from('hw_categories').insert(seeded.map(([name, keywords]) => ({ user_id: uid, name, keywords }))); }
+  catch (e) { toast('Could not seed categories: ' + e.message); }
+}
+
+async function loadCategories() {
+  const res = await supabase.from('hw_categories').select('id,name,keywords').order('name');
+  if (res.error) {
+    categoriesDbAvailable = false;
+    if (!/hw_categories/.test(res.error.message)) toast('Could not load categories: ' + res.error.message);
+    return;
+  }
+  categoriesDbAvailable = true;
+  let rows = res.data || [];
+  if (!rows.length) {
+    await seedDefaultCategories();
+    const again = await supabase.from('hw_categories').select('id,name,keywords').order('name');
+    if (!again.error) rows = again.data || [];
+  }
+  applyCategoryRows(rows);
+}
+
+async function reloadCategories() {
+  if (!categoriesDbAvailable) return;
+  const res = await supabase.from('hw_categories').select('id,name,keywords').order('name');
+  if (res.error) { categoriesDbAvailable = false; toast('Could not reload categories: ' + res.error.message); return; }
+  applyCategoryRows(res.data || []);
+  renderManage();
+}
 
 const categorise = desc => {
   const s = String(desc || '').toLowerCase();
-  const rules = [
-    [/tesco|sainsbury|asda|aldi|lidl|morrisons|waitrose|co-op|coop|iceland|supermarkt|jumbo|albert heijn|delhaize|avondwinkel|bazaar/i, 'Groceries'],
-    [/pret|starbucks|costa|cafe|restaurant|diner|deliveroo|just eat|ubereats|uber eats|takeaway|domino|mcdonald|kfc|subway|bakery|nando|greggs|wetherspoon|supper|brunch/i, 'Dining & takeaways'],
-    [/netflix|spotify|apple\.com|apple music|disney\+|prime video|youtube|now tv|audible|paramount|hbo|pixvault/i, 'Subscriptions'],
-    [/shell|esso|bp|texaco|petrol|fuel|station|trainline|ov-chipkaart|rail|bus|uber|bolt|taxi|expedia|ryanair|easyjet|klm|national express|deutsche bahn|parking|tfl|engine|garage/i, 'Transport'],
-    [/amazon|ebay|argos|ikea|zalando|asos|next|h&m|dixons|currys|department|retail|clothing|shoes|homebase|b&q|furniture|jewellery|giftshop/i, 'Shopping'],
-    [/water|electric|gas|edf|e\.on|british gas|bulb|octopus|essent|nuon|vandebron|etna|energy|broadband|virgin media|sky|ee |vodafone|three|o2|council|council tax|utilit|wifi|internet|dns/i, 'Bills & utilities'],
-    [/rent|lease|landlord|tenan|mortgage|housing|service charge|homeserve|maintenance|flat/i, 'Housing'],
-    [/gym|fitness|peloton|strava|sport|trampoline|yoga|league/i, 'Health & fitness'],
-    [/pharmac|chemist|boots|nhs|dentist|optician|hospital|surgery|physio|doctor|clinic|medicin/i, 'Healthcare'],
-    [/gift|donation|charity|cineworld|cinema|hobby|leisure|museum|ticketmaster|eventbrite|bowling|theatre/i, 'Leisure'],
-    [/fee|charge|interest|kosten|admin|advies|abo/i, 'Bank fees & charges'],
-    [/salary|wage|payroll|salaris|loon|income|pensioen/i, 'Income'],
-    [/transfer|contant|atm|cash|withdrawal|pin|overtime|spaar/i, 'Cash & transfers']
-  ];
-  for (const [re, cat] of rules) if (re.test(s)) return cat;
+  if (categoriesDbAvailable) {
+    for (const r of KEYWORD_RULES) if (s.includes(r.kw)) return r.name;
+    return 'uncategorised';
+  }
+  for (const [re, cat] of DEFAULT_RULES) if (re.test(s)) return cat;
   return 'uncategorised';
 };
 
 const categoryOptions = selected => CATEGORIES.map(c => `<option value="${esc(c)}"${c === selected ? ' selected' : ''}>${esc(c)}</option>`).join('');
+
+async function saveCategoryRecord(row, nameRaw, kwsRaw) {
+  const name = String(nameRaw || '').trim();
+  const kws = parseKeywordsVal(kwsRaw);
+  const clash = (DB.categories || []).some(c => c.name.toLowerCase() === name.toLowerCase());
+  if (!name) return toast('Give the category a name.');
+  if (!row) {
+    if (clash) return toast('That category already exists.');
+    const uid = (await supabase.auth.getUser()).data.user?.id;
+    const { error } = await supabase.from('hw_categories').insert({ user_id: uid, name, keywords: kws });
+    if (error) return toast('Could not add category: ' + error.message);
+    toast(`Added category "${name}".`);
+    return reloadCategories();
+  }
+  if (name !== row.name) {
+    if (row.name === 'uncategorised') return toast('"uncategorised" cannot be renamed.');
+    if (clash) return toast('Another category already uses that name.');
+    const oldName = row.name;
+    const affected = (DB.transactions || []).filter(t => t.category === oldName);
+    const { error } = await supabase.from('hw_categories').update({ name, keywords: kws }).eq('id', row.id);
+    if (error) return toast('Could not rename category: ' + error.message);
+    if (affected.length) {
+      const { error: e2 } = await supabase.from('transactions').update({ category: name }).eq('category', oldName);
+      if (e2) toast('Transactions not re-labelled: ' + e2.message);
+      else toast(`Renamed to "${name}" and re-labelled ${affected.length} transaction${affected.length === 1 ? '' : 's'}.`);
+    } else toast(`Renamed to "${name}".`);
+    return reloadCategories();
+  }
+  if (parseKeywordsVal(row.keywords) !== kws) {
+    const { error } = await supabase.from('hw_categories').update({ keywords: kws }).eq('id', row.id);
+    if (error) return toast('Could not save keywords: ' + error.message);
+    toast(row.name === 'uncategorised' ? '"uncategorised" keywords saved.' : 'Keywords saved.');
+    return reloadCategories();
+  }
+  toast('Nothing changed.');
+}
+
+async function deleteCategory(cat) {
+  if (cat.name === 'uncategorised') return;
+  const affected = (DB.transactions || []).filter(t => t.category === cat.name);
+  const n = affected.length;
+  if (!confirm(`Delete category "${cat.name}"${n ? ` and re-label ${n} transaction${n === 1 ? '' : 's'} to "uncategorised"` : ''}? This cannot be undone.`)) return;
+  const { error } = await supabase.from('hw_categories').delete().eq('id', cat.id);
+  if (error) return toast('Could not delete category: ' + error.message);
+  if (n) {
+    const { error: e2 } = await supabase.from('transactions').update({ category: 'uncategorised' }).eq('category', cat.name);
+    if (e2) toast('Transactions could not be re-labelled: ' + e2.message);
+  }
+  toast(`Deleted category "${cat.name}".`);
+  await reloadCategories();
+}
+
+function renderCategoryEditor(row) {
+  const list = $('manageCategories');
+  document.querySelectorAll('#manageCategories .cat-edit').forEach(el => el.remove());
+  const wrap = document.createElement('div');
+  wrap.className = 'cat-edit';
+  wrap.innerHTML = `<div class="cat-edit-fields">
+      <input id="ceName" type="text" maxlength="60" placeholder="Category name" aria-label="Category name" value="${esc(row && row.name !== 'uncategorised' ? row.name : '')}" />
+      <input id="ceKws" type="text" placeholder="Classify via keywords: comma separated, e.g. tesco, albert heijn" aria-label="Classification keywords" value="${esc(row ? (row.keywords || '') : '')}" />
+    </div>
+    <p class="imp-hint">Keywords match against imported statement descriptions (case-insensitive, longer matches win). No keywords means imports of it fall back to "uncategorised".</p>
+    <div class="m-actions">
+      <button class="save-button" data-ce-save type="button">${row ? 'Save' : 'Add'}</button>
+      <button class="ghost-button" data-ce-cancel type="button">Cancel</button>
+    </div>`;
+  wrap.querySelector('[data-ce-save]').onclick = async () => {
+    wrap.querySelector('[data-ce-save]').disabled = true;
+    await saveCategoryRecord(row, wrap.querySelector('#ceName').value, wrap.querySelector('#ceKws').value);
+  };
+  wrap.querySelector('[data-ce-cancel]').onclick = () => { renderCategories(); };
+  list.prepend(wrap);
+  wrap.querySelector('#ceName').focus();
+}
+
+function renderCategories() {
+  const list = $('manageCategories');
+  const hint = $('categoriesHint');
+  if (!categoriesDbAvailable) {
+    hint.hidden = false;
+    hint.textContent = 'Category management needs the "hw_categories" table. Run supabase/categories.sql in the Supabase SQL Editor to enable it. The built-in default list is in use meanwhile.';
+    list.replaceChildren();
+    return;
+  }
+  hint.hidden = true;
+  list.replaceChildren();
+  const usage = {};
+  (DB.transactions || []).forEach(t => { usage[t.category || 'uncategorised'] = (usage[t.category || 'uncategorised'] || 0) + 1; });
+  (DB.categories || []).forEach(c => {
+    const row = document.createElement('div'); row.className = 'manage-row';
+    const logo = document.createElement('div'); logo.className = 'bank-logo'; logo.textContent = c.name.charAt(0).toUpperCase();
+    const copy = document.createElement('div'); copy.className = 'm-copy';
+    const strong = document.createElement('strong'); strong.textContent = c.name;
+    const small = document.createElement('small'); small.textContent = c.keywords ? `classify: ${parseKeywordsVal(c.keywords)}` : (c.name === 'uncategorised' ? 'catch-all for unmatched imports' : 'no keywords — unmatched');
+    copy.append(strong, small);
+    const bal = document.createElement('span'); bal.className = 'm-balance'; bal.innerHTML = `<small>${usage[c.name] || 0} tx</small>`;
+    const actions = document.createElement('div'); actions.className = 'm-actions';
+    const ed = document.createElement('button'); ed.textContent = 'Edit'; ed.onclick = () => renderCategoryEditor(c);
+    actions.append(ed);
+    if (c.name !== 'uncategorised') {
+      const del = document.createElement('button'); del.className = 'delete'; del.textContent = 'Delete';
+      del.onclick = () => deleteCategory(c).then(() => renderCategories());
+      actions.append(del);
+    }
+    row.append(logo, copy, bal, actions);
+    list.append(row);
+  });
+  if (!list.children.length) { const e = document.createElement('p'); e.className = 'empty'; e.textContent = 'No categories yet — add one above.'; list.append(e); }
+}
 
 async function updateCategory(id, category) {
   const { error } = await supabase.from('transactions').update({ category }).eq('id', id);
@@ -1799,6 +1986,7 @@ document.querySelectorAll('.manage-tabs button').forEach(b => b.onclick = () => 
 $('btnAddAccount').onclick = () => openAccountModal();
 $('btnAddInvestment').onclick = () => { modalAddKind = 'investment'; openInvestmentModal(); };
 $('btnAddPension').onclick = () => { modalAddKind = 'pension'; openInvestmentModal(); };
+$('btnAddCategory').onclick = () => renderCategoryEditor(null);
 $('btnAddRecurring').onclick = () => openRecurringModal();
 $('btnAddRecurringTop').onclick = () => openRecurringModal();
 $('btnTransferTop').onclick = () => openTransferModal();

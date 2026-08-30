@@ -100,6 +100,7 @@
             <button class="active" data-tab="accounts">Bank accounts</button>
             <button data-tab="investments">Investments</button>
             <button data-tab="pensions">Pensions</button>
+            <button data-tab="categories">Categories</button>
           </div>
 
           <article class="panel tab-panel" id="tab-accounts">
@@ -115,6 +116,12 @@
           <article class="panel tab-panel" id="tab-pensions" hidden>
             <div class="panel-header"><div><h2>Pensions</h2><p>Grouped by pension provider.</p></div><button class="add-button" id="btnAddPension">＋ Add pension</button></div>
             <div id="managePensions" aria-live="polite"></div>
+          </article>
+
+          <article class="panel tab-panel" id="tab-categories" hidden>
+            <div class="panel-header"><div><h2>Transaction categories</h2><p>Auto-classify imported statements by keyword, then adjust any row after import. Renaming a category re-labels its transactions; deleting moves them to "uncategorised".</p></div><button class="add-button" id="btnAddCategory">＋ Add category</button></div>
+            <p class="imp-hint" id="categoriesHint" hidden></p>
+            <div id="manageCategories" aria-live="polite"></div>
           </article>
         </section>
 

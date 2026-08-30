@@ -88,7 +88,7 @@ The current static prototype shows these; they are **not** part of v1 and should
 - Upload a **CSV** statement only (PDF import is out of v1 scope).
 - **Canonical CSV format**: headers `Date, Description, Amount`, one transaction per row, `Amount` **signed** — negative = debit/outgoing, positive = credit/incoming. Other layouts (debit/credit columns, Dutch Af/Bij, EUR "1.234,56" no-symbol amounts) are also understood by the same parser, but canonical files are guaranteed to work.
 - Imported rows are stored as **verified transactions** linked to the account; history accumulates across imports so later analyses see earlier statements.
-- **Category first pass + review**: every imported row is auto-classified by keyword rules (Groceries, Dining & takeaways, Subscriptions, Transport, Shopping, Bills & utilities, Housing, Health & fitness, Healthcare, Leisure, Income, Cash & transfers, Bank fees & charges). After an import, the results screen lists every saved row with its assigned category in a dropdown — the user can adjust any of them and the change saves instantly and feeds the AI advice snapshot.
+- **Category first pass + review**: every imported row is auto-classified by keyword rules. The category list and its keywords are **user-managed** (Manage → Categories: add, rename, delete, edit classification keywords; renaming re-labels existing transactions, deleting reassigns them to "uncategorised"). After an import, the results screen lists every saved row with its assigned category in a dropdown — the user can adjust any of them and the change saves instantly and feeds the AI advice snapshot.
 - **Recurring detection**: the app groups by payee + amount and finds regular cadences (weekly / monthly / yearly), flags recurring **salary**, and **suggests** them — nothing is auto-created. One tap opens the recurring-payment form pre-filled (name, amount, account, kind; the detected cadence is noted for reference — recurring items are monthly) for review before saving.
 - **Anomaly detection** flags:
   - unusually large one-off payments (vs. the account's typical outgoing amount),
@@ -137,6 +137,7 @@ supabase secrets set OPENAI_MODEL=…                # optional; default gpt-4o-
 | `transfers` | Internal transfers between own accounts | from_account_id, to_account_id, amount, currency, fx_rate (optional, when currencies differ), transferred_on, notes |
 | `valuations` | Value history for accounts & investments | entity_type (`account` / `investment`), entity_id, value, recorded_on (defaults to today), created_at |
 | `transactions` | Imported statement history | account_id, name (payee), amount, currency, transaction_type (income / expense), category, occurred_on, is_imported |
+| `hw_categories` | User-managed category list + classification keywords | name (unique per user), keywords (comma-separated auto-classification rules, longer matches win) |
 
 Notes:
 
@@ -147,6 +148,7 @@ Notes:
 - `balance` / `current_value` is the **latest** value; every manual value update appends a `valuations` row with the as-of date (default = today). Transfers adjust balances directly and are not recorded as valuations.
 - **Known drift to repair** (run `supabase/migration-repair.sql` in the Supabase SQL Editor): `accounts` is missing `country` and `interest_payout_frequency`; `investments` is missing `div_yield`; `recurring`, `transfers` and `valuations` tables were never created; `transactions` is missing `account_id` (needed for statement import).
 - **Investment performance** (run `supabase/investment-performance.sql` after `migration-repair.sql`): adds optional `purchase_value` and `purchase_date` to `investments` to power per-investment gains and the all-time return on Overview. The app degrades gracefully if this migration has not been run (purchase fields are hidden).
+- **Category management** (run `supabase/categories.sql`): creates `hw_categories` so the live category list and import keywords are editable in Manage → Categories. The app degrades gracefully if not run (built-in defaults + regex rules stay in use, and the Categories panel shows how to enable it).
 
 ## Auth & privacy
 

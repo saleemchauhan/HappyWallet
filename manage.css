@@ -492,3 +492,12 @@
 .more-icon{background:rgba(223,178,92,.12);color:#dfb25c}
 .more-card h3{color:#e9dfc6}
 .more-card p{color:#8b7d62}
+
+/* ---- category management ---- */
+.cat-edit{background:rgba(15,13,9,.7);border:1px dashed #6a5420;border-radius:9px;padding:14px;margin-bottom:6px;display:grid;gap:10px;box-shadow:0 8px 20px rgba(0,0,0,.35)}
+.cat-edit-fields{display:grid;grid-template-columns:1fr 1.6fr;gap:10px}
+.cat-edit input{width:100%;border:1px solid #4a3b26;border-radius:5px;padding:10px;background:#0d0b08;color:#e9dfc6;font:14px "DM Sans",sans-serif;outline:none}
+.cat-edit input:focus{border-color:#dfb25c;box-shadow:0 0 0 2px rgba(223,178,92,.18)}
+.cat-edit .m-actions{justify-content:flex-end}
+#categoriesHint.imp-hint{color:#e0c06a;background:rgba(223,178,92,.07);border:1px solid #5a4a24;padding:10px;border-radius:6px;margin:0 0 12px}
+@media(max-width:700px){.cat-edit-fields{grid-template-columns:1fr}}
