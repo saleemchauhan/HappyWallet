@@ -127,6 +127,12 @@ supabase secrets set OPENAI_MODEL=…                # optional; default gpt-4o-
 
 (Alternative: deploy the function in the Dashboard → Edge Functions, and set the same secrets there.)
 
+## 6d. Data backup
+
+- **More → Data backup** downloads every stored table (accounts, investments, recurring, valuations, transactions, category rules) as a single portable JSON file.
+- The backup is user-scoped columns free (no account id inside), so it can be restored under a different account or used to migrate to another backend.
+- This export is the safety net used by the ongoing Supabase → Firebase migration: export once now, import into the new build on first run.
+
 ## Multi-currency handling
 
 - Each record carries its own currency (EUR / GBP / USD).

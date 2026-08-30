@@ -113,6 +113,29 @@ async function fetchAll() {
   await loadCategories();
 }
 
+function exportBackup() {
+  const parts = ['accounts', 'investments', 'recurring', 'valuations', 'transactions', 'hw_categories'];
+  const total = parts.reduce((n, k) => n + (DB[k] || []).length, 0);
+  if (!total) return toast('Nothing to back up yet — add some data first.');
+  const dump = {
+    app: 'happywallet',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    source: 'backup export',
+  };
+  parts.forEach(k => { dump[k] = (DB[k] || []).map(r => { const o = { ...r }; delete o.user_id; return o; }); });
+  const blob = new Blob([JSON.stringify(dump, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `happywallet-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  toast(`Backup downloaded (${total} records).`);
+}
+
 function latestValuation(type, id) {
   const list = DB.valuations
     .filter(v => v.entity_type === type && v.entity_id === id)
@@ -2058,6 +2081,7 @@ document.querySelectorAll('[data-more-nav]').forEach(btn => btn.onclick = () => 
   if (target === 'statements') openStatementsPage();
   else if (target === 'advice') switchView('advice');
 });
+$('btnExportBackup').onclick = exportBackup;
 
 document.querySelectorAll('.manage-tabs button').forEach(b => b.onclick = () => switchManageTab(b.dataset.tab));
 $('btnAddAccount').onclick = () => openAccountModal();
