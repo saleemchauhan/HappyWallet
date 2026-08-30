@@ -200,6 +200,10 @@
               <span class="more-icon">⇓</span>
               <div><h3>Data backup</h3><p>Download all your data as a portable JSON file — safe to keep or to restore in the future.</p></div>
             </button>
+            <button class="more-card" id="btnRestoreBackup" type="button">
+              <span class="more-icon">⇧</span>
+              <div><h3>Restore data</h3><p>Load a backup file and rebuild your data from it — replaces current data on every device after confirmation.</p></div>
+            </button>
           </div>
         </section>
 
@@ -220,7 +224,7 @@
             <div id="stmtStage">
               <div class="edit-grid">
                 <label>Account<select id="sAccountSel" aria-label="Account to import into"></select></label>
-              </div>
+            </div>
               <p class="imp-hint" id="sNoAcc" hidden>Create a bank account first under Manage → Bank accounts, then pick it above.</p>
               <label class="upload-zone" for="sFile" id="sZone">
                 <span class="upload-ico">⇪</span>

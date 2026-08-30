@@ -1,0 +1,21 @@
+rules_version = '2';
+
+// Happy Wallet: every top-level collection stores per-user documents that carry
+// a `userId` field matching the signed-in user's UID.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+    function owns(doc) {
+      return doc != null && doc.userId == request.auth.uid;
+    }
+
+    match /{collection}/{document} {
+      allow read: if signedIn() && owns(resource.data);
+      allow create: if signedIn() && request.resource.data.userId == request.auth.uid;
+      allow update: if signedIn() && owns(resource.data) && request.resource.data.userId == request.auth.uid;
+      allow delete: if signedIn() && owns(resource.data);
+    }
+  }
+}

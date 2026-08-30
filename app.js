@@ -1,8 +1,7 @@
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4';
-import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
+import { onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, sendPasswordResetEmail, confirmPasswordReset } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
+import { auth, uid, dbList, dbInsert, dbUpdate, dbDelete, dbBulkAdd, dbBulkDelete } from './db.js';
 
 const $ = id => document.getElementById(id);
-let supabase;
 const sym = c => ({ EUR: '€', GBP: '£', USD: '$' }[c] || c || '');
 const fmt = (v, c, dec = 0) => `${sym(c)}${new Intl.NumberFormat('en-GB', { maximumFractionDigits: dec }).format(Number(v) || 0)}`;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
@@ -14,10 +13,7 @@ const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')
 const todayISO = () => iso(new Date());
 const toast = message => {
   const body = typeof message === 'string' ? message : String(message?.message || message);
-  const hint = /schema cache|could not load|unknown column|relation [a-z_.]+ does not exist|column [a-z_.]+ does not exist/i.test(body)
-    ? ' → Run supabase/migration-repair.sql in your Supabase SQL editor, then retry.'
-    : '';
-  const el = Object.assign(document.createElement('div'), { className: 'toast', textContent: body + hint });
+  const el = Object.assign(document.createElement('div'), { className: 'toast', textContent: body });
   document.body.append(el);
   setTimeout(() => el.remove(), 5000);
 };
@@ -33,22 +29,44 @@ let manageTab = 'accounts';
 
 /* ------------------------------------------------------------------ auth */
 
+function friendlyAuthError(err) {
+  const code = err && err.code ? String(err.code) : '';
+  const map = {
+    'auth/invalid-credential': 'Incorrect email or password.',
+    'auth/user-not-found': 'No account exists for that email.',
+    'auth/wrong-password': 'Incorrect password.',
+    'auth/invalid-email': 'That email address is not valid.',
+    'auth/email-already-in-use': 'An account already exists for that email — sign in instead.',
+    'auth/weak-password': 'Password must be at least 6 characters.',
+    'auth/too-many-requests': 'Too many attempts — wait a moment and try again.',
+    'auth/network-request-failed': 'Network problem — check your connection.',
+  };
+  return map[code] || (err && err.message) || 'Could not complete that action.';
+}
+
 function authGate(setup = false) {
-  document.body.insertAdjacentHTML('beforeend', `<div class="auth-screen"><section class="auth-card"><a class="brand" href="#"><span class="brand-mark">H</span><span>Happy Wallet</span></a>${setup ? '<div class="setup-warning">Set your Supabase URL and publishable key in <code>config.js</code> to enable private, cross-device storage.</div>' : ''}<p class="eyebrow">PRIVATE PERSONAL FINANCE</p><h1>Your money. Your private space.</h1><p>Sign in to securely save your data and access it from your phone or computer.</p><button class="google-button" id="authGoogle" type="button">Continue with Google</button><div class="auth-or"><span>or use email</span></div><form id="authForm"><label>Email address<input type="email" id="authEmail" autocomplete="email" required placeholder="you@example.com"></label><label>Password<input type="password" id="authPassword" autocomplete="current-password" required placeholder="At least 8 characters"></label><button class="save-button" type="submit">Sign in</button></form><button class="auth-switch" id="authSwitch">New here? Create a private account</button><button class="auth-switch" id="authForgot" type="button">Forgot your password?</button><small>Happy Wallet never shares or sells your financial data.</small></section></div>`);
+  document.body.insertAdjacentHTML('beforeend', `<div class="auth-screen"><section class="auth-card"><a class="brand" href="#"><span class="brand-mark">H</span><span>Happy Wallet</span></a>${setup ? '<div class="setup-warning">Set your Firebase config in <code>config.js</code> to enable private, cross-device storage.</div>' : ''}<p class="eyebrow">PRIVATE PERSONAL FINANCE</p><h1>Your money. Your private space.</h1><p>Sign in to securely save your data and access it from your phone or computer.</p><form id="authForm"><label>Email address<input type="email" id="authEmail" autocomplete="email" required placeholder="you@example.com"></label><label>Password<input type="password" id="authPassword" autocomplete="current-password" required placeholder="At least 8 characters"></label><button class="save-button" type="submit">Sign in</button></form><button class="auth-switch" id="authSwitch">New here? Create a private account</button><button class="auth-switch" id="authForgot" type="button">Forgot your password?</button><small>Happy Wallet never shares or sells your financial data.</small></section></div>`);
   if (setup) return;
   let signUp = false;
-  $('authGoogle').onclick = async () => {
-    const { error } = await supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: window.location.origin } });
-    if (error) toast(error.message);
+  $('authSwitch').onclick = () => {
+    signUp = !signUp;
+    document.querySelector('#authForm button').textContent = signUp ? 'Create account' : 'Sign in';
+    $('authSwitch').textContent = signUp ? 'Already have an account? Sign in' : 'New here? Create a private account';
   };
-  $('authSwitch').onclick = () => { signUp = !signUp; document.querySelector('#authForm button').textContent = signUp ? 'Create account' : 'Sign in'; $('authSwitch').textContent = signUp ? 'Already have an account? Sign in' : 'New here? Create a private account'; };
   $('authForgot').onclick = passwordResetRequestGate;
   $('authForm').onsubmit = async event => {
     event.preventDefault();
     const email = $('authEmail').value, password = $('authPassword').value;
-    const { error } = signUp ? await supabase.auth.signUp({ email, password }) : await supabase.auth.signInWithPassword({ email, password });
-    if (error) return toast(error.message);
-    if (signUp) toast('Check your email to verify your account, then sign in.');
+    try {
+      if (signUp) {
+        await createUserWithEmailAndPassword(auth, email, password);
+        toast('Account created. You can use the verification link from your inbox for extra security.');
+      } else {
+        await signInWithEmailAndPassword(auth, email, password);
+      }
+    } catch (err) {
+      toast(friendlyAuthError(err));
+    }
   };
 }
 function replaceAuthScreen(content) { document.querySelector('.auth-screen')?.remove(); document.body.insertAdjacentHTML('beforeend', `<div class="auth-screen"><section class="auth-card">${content}</section></div>`); }
@@ -57,21 +75,28 @@ function passwordResetRequestGate() {
   $('backToSignIn').onclick = authGate;
   $('resetRequestForm').onsubmit = async event => {
     event.preventDefault();
-    const { error } = await supabase.auth.resetPasswordForEmail($('resetEmail').value, { redirectTo: window.location.origin });
-    if (error) return toast(error.message);
-    toast('If an account exists for that email, a reset link is on its way.');
+    try {
+      await sendPasswordResetEmail(auth, $('resetEmail').value);
+      toast('If an account exists for that email, a reset link is on its way.');
+    } catch (err) {
+      toast(friendlyAuthError(err));
+    }
   };
 }
-function passwordUpdateGate() {
-  replaceAuthScreen(`<a class="brand" href="#"><span class="brand-mark">H</span><span>Happy Wallet</span></a><p class="eyebrow">PASSWORD RECOVERY</p><h1>Choose a new password</h1><p>Use a strong password you have not used elsewhere.</p><form id="passwordUpdateForm"><label>New password<input type="password" id="newPassword" autocomplete="new-password" minlength="8" required placeholder="At least 8 characters"></label><button class="save-button" type="submit">Save new password</button></form></section></div>`);
+function recoverGate(oobCode) {
+  replaceAuthScreen(`<a class="brand" href="#"><span class="brand-mark">H</span><span>Happy Wallet</span></a><p class="eyebrow">PASSWORD RECOVERY</p><h1>Choose a new password</h1><p>Set a strong password you have not used elsewhere.</p><form id="passwordUpdateForm"><label>New password<input type="password" id="newPassword" autocomplete="new-password" minlength="8" required placeholder="At least 8 characters"></label><button class="save-button" type="submit">Save new password</button></form><button class="auth-switch" id="backToSignIn" type="button">Back to sign in</button></section></div>`);
+  $('backToSignIn').onclick = () => { window.history.replaceState(null, '', window.location.pathname); document.querySelector('.auth-screen')?.remove(); authGate(); };
   $('passwordUpdateForm').onsubmit = async event => {
     event.preventDefault();
-    const { error } = await supabase.auth.updateUser({ password: $('newPassword').value });
-    if (error) return toast(error.message);
-    window.history.replaceState(null, '', window.location.pathname);
-    document.querySelector('.auth-screen')?.remove();
-    toast('Your password has been updated.');
-    await refresh();
+    try {
+      await confirmPasswordReset(auth, oobCode, $('newPassword').value);
+      window.history.replaceState(null, '', window.location.pathname);
+      document.querySelector('.auth-screen')?.remove();
+      toast('Your password has been updated. Sign in with it now.');
+      authGate();
+    } catch (err) {
+      toast(friendlyAuthError(err));
+    }
   };
 }
 
@@ -92,25 +117,14 @@ async function loadRate() {
 }
 
 async function fetchAll() {
-  const q = async (table, cols, order) => { const { data, error } = await supabase.from(table).select(cols).order(order); if (error) toast(`Could not load ${table}: ${error.message}`); return data || []; };
-  DB.accounts = await q('accounts', 'id,name,institution,balance,country,currency,annual_interest_rate,rate_type,interest_payout_frequency,verification_status,created_at', 'created_at');
-  const invCols = 'id,name,provider,market,currency,current_value,purchase_value,purchase_date,account_type,div_yield,verification_status,created_at';
-  const baseInvCols = 'id,name,provider,market,currency,current_value,account_type,div_yield,verification_status,created_at';
-  const invRes = await supabase.from('investments').select(invCols).order('created_at');
-  if (invRes.error && /purchase_value|purchase_date/.test(invRes.error.message)) {
-    investmentPerfAvailable = false;
-    const fallback = await supabase.from('investments').select(baseInvCols).order('created_at');
-    if (fallback.error) toast(`Could not load investments: ${fallback.error.message}`);
-    DB.investments = fallback.data || [];
-  } else {
-    investmentPerfAvailable = !invRes.error;
-    if (invRes.error) toast(`Could not load investments: ${invRes.error.message}`);
-    DB.investments = invRes.data || [];
-  }
-  DB.recurring = await q('recurring', 'id,name,kind,amount,currency,frequency,day_of_month,next_due_date,account_id,active,notes,created_at', 'created_at');
-  DB.valuations = await q('valuations', 'id,entity_type,entity_id,value,recorded_on,created_at', 'recorded_on');
-  DB.transactions = await q('transactions', 'id,account_id,name,amount,currency,transaction_type,category,occurred_on,is_imported', 'occurred_on');
+  investmentPerfAvailable = true;
+  DB.accounts = await dbList('accounts');
+  DB.investments = await dbList('investments');
+  DB.recurring = await dbList('recurring');
+  DB.valuations = await dbList('valuations');
+  DB.transactions = await dbList('transactions');
   await loadCategories();
+  DB.hw_categories = DB.categories || [];
 }
 
 function exportBackup() {
@@ -136,6 +150,36 @@ function exportBackup() {
   toast(`Backup downloaded (${total} records).`);
 }
 
+async function importBackup() {
+  const inp = document.createElement('input');
+  inp.type = 'file';
+  inp.accept = '.json,application/json';
+  inp.onchange = async () => {
+    const f = inp.files && inp.files[0];
+    if (!f) return;
+    let dump;
+    try { dump = JSON.parse(await f.text()); }
+    catch { return toast('That file is not a valid JSON backup.'); }
+    if (!dump || dump.app !== 'happywallet') return toast('Not a Happy Wallet backup file.');
+    const tables = ['accounts', 'investments', 'recurring', 'valuations', 'transactions', 'hw_categories'];
+    const total = tables.reduce((n, t) => n + (dump[t] || []).length, 0);
+    if (!total) return toast('The backup file contains no data.');
+    if (!confirm(`This will REPLACE all current data on all your devices with the backup (${total} records). Continue?`)) return;
+    try {
+      for (const t of tables) {
+        const ids = (await dbList(t)).map(r => r.id);
+        if (ids.length) await dbBulkDelete(t, ids);
+      }
+      for (const t of tables) if (dump[t] && dump[t].length) await dbBulkAdd(t, dump[t]);
+    } catch (err) {
+      return toast('Restore failed: ' + (err.message || err));
+    }
+    toast(`Restored ${total} records from backup.`);
+    await refresh();
+  };
+  inp.click();
+}
+
 function latestValuation(type, id) {
   const list = DB.valuations
     .filter(v => v.entity_type === type && v.entity_id === id)
@@ -159,12 +203,11 @@ function gainHtml(inv) {
 }
 
 async function recordValuation(type, entityId, value, recordedOn) {
-  const { error } = await supabase.from('valuations').insert({
-    user_id: (await supabase.auth.getUser()).data.user.id,
-    entity_type: type, entity_id: entityId,
-    value: Number(value), recorded_on: recordedOn
-  });
-  if (error) toast(`Value recorded but log failed: ${error.message}`);
+  try {
+    await dbInsert('valuations', { entity_type: type, entity_id: entityId, value: Number(value), recorded_on: recordedOn });
+  } catch (err) {
+    toast(`Value recorded but log failed: ${err.message || err}`);
+  }
 }
 
 async function refresh() { await Promise.all([loadRate(), fetchAll()]); render(); }
@@ -888,22 +931,9 @@ async function sendAdvice(forcedText) {
   $('adviceInput').value = '';
   setAdviceBusy(true);
   try {
-    const { data, error } = await supabase.functions.invoke('advice', {
-      body: { messages: adviceState.messages.slice(-12), snapshot: adviceState.snapshot }
+    const data = await invokeAI('advice', {
+      messages: adviceState.messages.slice(-12), snapshot: adviceState.snapshot
     });
-    if (error) {
-      let detail = error.message || 'Unknown error';
-      try {
-        if (error.context && typeof error.context.json === 'function') {
-          const body = await error.context.json();
-          if (body && typeof body.error === 'string') {
-            detail = body.error;
-            detail += ' (HTTP ' + error.context.status + ')';
-          }
-        }
-      } catch (_) { /* keep generic message */ }
-      throw new Error(detail);
-    }
     if (data && data.error) throw new Error(typeof data.error === 'string' ? data.error : 'The AI assistant errored.');
     const reply = data && data.reply ? data.reply : '(no reply received)';
     adviceState.messages.push({ role: 'assistant', content: reply });
@@ -1016,11 +1046,16 @@ async function saveAccount() {
     rate_type: rate === '' ? null : (editing.row && editing.row.rate_type) || 'variable',
     interest_payout_frequency: $('aFreq').value || null
   };
-  const result = editing.id
-    ? await supabase.from('accounts').update(payload).eq('id', editing.id).select()
-    : await supabase.from('accounts').insert({ ...payload, verification_status: 'draft', user_id: (await supabase.auth.getUser()).data.user.id }).select();
-  if (result.error) return toast(`Could not save account: ${result.error.message}`);
-  const id = result.data?.[0]?.id ?? editing.id;
+  let id = editing.id;
+  try {
+    if (editing.id) {
+      await dbUpdate('accounts', editing.id, payload);
+    } else {
+      id = (await dbInsert('accounts', { ...payload, verification_status: 'draft' })).id;
+    }
+  } catch (err) {
+    return toast(`Could not save account: ${err.message || err}`);
+  }
   const prev = latestValuation('account', id);
   const valDate = $('aValueDate').value || todayISO();
   if (!editing.id || !prev || Number(prev.value) !== balance) await recordValuation('account', id, balance, valDate);
@@ -1040,7 +1075,7 @@ async function saveInvestment() {
   const pv = $('iPurchaseValue').value;
   const pd = $('iPurchaseDate').value;
   const wantsPurchase = pv !== '' || pd !== '';
-  if (wantsPurchase && !investmentPerfAvailable) return toast('Purchase tracking needs the migration — run supabase/investment-performance.sql first.');
+  if (wantsPurchase && !investmentPerfAvailable) return toast('Purchase tracking is not available for this account type.');
   const payload = {
     name,
     provider: provider || null,
@@ -1052,11 +1087,16 @@ async function saveInvestment() {
     verification_status: 'draft',
     ...(investmentPerfAvailable ? { purchase_value: pv === '' ? null : Number(pv), purchase_date: pd === '' ? null : pd } : null)
   };
-  const result = editing.id
-    ? await supabase.from('investments').update(payload).eq('id', editing.id).select()
-    : await supabase.from('investments').insert({ ...payload, user_id: (await supabase.auth.getUser()).data.user.id }).select();
-  if (result.error) return toast(`Could not save: ${result.error.message}`);
-  const id = result.data?.[0]?.id ?? editing.id;
+  let id = editing.id;
+  try {
+    if (editing.id) {
+      await dbUpdate('investments', editing.id, payload);
+    } else {
+      id = (await dbInsert('investments', payload)).id;
+    }
+  } catch (err) {
+    return toast(`Could not save: ${err.message || err}`);
+  }
   const prev = latestValuation('investment', id);
   const valDate = $('iValueDate').value || todayISO();
   if (!editing.id || !prev || Number(prev.value) !== value) await recordValuation('investment', id, value, valDate);
@@ -1081,10 +1121,12 @@ async function saveRecurring() {
     active: $('rActive').checked,
     notes: $('rNotes').value.trim() || null
   };
-  const result = editing.id
-    ? await supabase.from('recurring').update(payload).eq('id', editing.id)
-    : await supabase.from('recurring').insert({ ...payload, user_id: (await supabase.auth.getUser()).data.user.id });
-  if (result.error) return toast(`Could not save payment: ${result.error.message}`);
+  try {
+    if (editing.id) await dbUpdate('recurring', editing.id, payload);
+    else await dbInsert('recurring', payload);
+  } catch (err) {
+    return toast(`Could not save payment: ${err.message || err}`);
+  }
   toast(editing.id ? 'Payment updated.' : 'Payment scheduled.');
   closeModal('recurringModal');
   await refresh();
@@ -1148,8 +1190,8 @@ function applyCategoryRows(rows) {
 }
 
 async function seedDefaultCategories() {
-  const uid = (await supabase.auth.getUser()).data.user?.id;
-  if (!uid) return;
+  const u = uid();
+  if (!u) return;
   const seeded = [
     ['Groceries', 'tesco, sainsbury, asda, aldi, lidl, morrisons, waitrose, co-op, coop, iceland, supermarkt, jumbo, albert heijn, delhaize, avondwinkel, bazaar'],
     ['Dining & takeaways', 'pret, starbucks, costa, cafe, restaurant, diner, deliveroo, just eat, ubereats, uber eats, takeaway, domino, mcdonald, kfc, subway, bakery, nando, greggs, wetherspoon, supper, brunch'],
@@ -1166,32 +1208,23 @@ async function seedDefaultCategories() {
     ['Bank fees & charges', 'fee, charge, interest, kosten, admin, advies, abo'],
     ['uncategorised', '']
   ];
-  try { await supabase.from('hw_categories').insert(seeded.map(([name, keywords]) => ({ user_id: uid, name, keywords }))); }
-  catch (e) { toast('Could not seed categories: ' + e.message); }
+  try { await dbBulkAdd('hw_categories', seeded.map(([name, keywords]) => ({ name, keywords }))); }
+  catch (e) { toast('Could not seed categories: ' + (e.message || e)); }
 }
 
 async function loadCategories() {
-  const res = await supabase.from('hw_categories').select('id,name,keywords').order('name');
-  if (res.error) {
-    categoriesDbAvailable = false;
-    if (!/hw_categories/.test(res.error.message)) toast('Could not load categories: ' + res.error.message);
-    return;
-  }
-  categoriesDbAvailable = true;
-  let rows = res.data || [];
+  let rows = await dbList('hw_categories');
   if (!rows.length) {
     await seedDefaultCategories();
-    const again = await supabase.from('hw_categories').select('id,name,keywords').order('name');
-    if (!again.error) rows = again.data || [];
+    rows = await dbList('hw_categories');
   }
+  categoriesDbAvailable = true;
   applyCategoryRows(rows);
 }
 
 async function reloadCategories() {
   if (!categoriesDbAvailable) return;
-  const res = await supabase.from('hw_categories').select('id,name,keywords').order('name');
-  if (res.error) { categoriesDbAvailable = false; toast('Could not reload categories: ' + res.error.message); return; }
-  applyCategoryRows(res.data || []);
+  applyCategoryRows(await dbList('hw_categories'));
   renderManage();
 }
 
@@ -1214,9 +1247,11 @@ async function saveCategoryRecord(row, nameRaw, kwsRaw) {
   if (!name) return toast('Give the category a name.');
   if (!row) {
     if (clash) return toast('That category already exists.');
-    const uid = (await supabase.auth.getUser()).data.user?.id;
-    const { error } = await supabase.from('hw_categories').insert({ user_id: uid, name, keywords: kws });
-    if (error) return toast('Could not add category: ' + error.message);
+    try {
+      await dbInsert('hw_categories', { name, keywords: kws });
+    } catch (err) {
+      return toast('Could not add category: ' + (err.message || err));
+    }
     toast(`Added category "${name}".`);
     return reloadCategories();
   }
@@ -1225,18 +1260,27 @@ async function saveCategoryRecord(row, nameRaw, kwsRaw) {
     if (clash) return toast('Another category already uses that name.');
     const oldName = row.name;
     const affected = (DB.transactions || []).filter(t => t.category === oldName);
-    const { error } = await supabase.from('hw_categories').update({ name, keywords: kws }).eq('id', row.id);
-    if (error) return toast('Could not rename category: ' + error.message);
+    try {
+      await dbUpdate('hw_categories', row.id, { name, keywords: kws });
+    } catch (err) {
+      return toast('Could not rename category: ' + (err.message || err));
+    }
     if (affected.length) {
-      const { error: e2 } = await supabase.from('transactions').update({ category: name }).eq('category', oldName);
-      if (e2) toast('Transactions not re-labelled: ' + e2.message);
-      else toast(`Renamed to "${name}" and re-labelled ${affected.length} transaction${affected.length === 1 ? '' : 's'}.`);
+      try {
+        await Promise.all(affected.map(t => dbUpdate('transactions', t.id, { category: name })));
+        toast(`Renamed to "${name}" and re-labelled ${affected.length} transaction${affected.length === 1 ? '' : 's'}.`);
+      } catch (err) {
+        toast('Transactions not re-labelled: ' + (err.message || err));
+      }
     } else toast(`Renamed to "${name}".`);
     return reloadCategories();
   }
   if (parseKeywordsVal(row.keywords) !== kws) {
-    const { error } = await supabase.from('hw_categories').update({ keywords: kws }).eq('id', row.id);
-    if (error) return toast('Could not save keywords: ' + error.message);
+    try {
+      await dbUpdate('hw_categories', row.id, { keywords: kws });
+    } catch (err) {
+      return toast('Could not save keywords: ' + (err.message || err));
+    }
     toast(row.name === 'uncategorised' ? '"uncategorised" keywords saved.' : 'Keywords saved.');
     return reloadCategories();
   }
@@ -1248,11 +1292,17 @@ async function deleteCategory(cat) {
   const affected = (DB.transactions || []).filter(t => t.category === cat.name);
   const n = affected.length;
   if (!confirm(`Delete category "${cat.name}"${n ? ` and re-label ${n} transaction${n === 1 ? '' : 's'} to "uncategorised"` : ''}? This cannot be undone.`)) return;
-  const { error } = await supabase.from('hw_categories').delete().eq('id', cat.id);
-  if (error) return toast('Could not delete category: ' + error.message);
+  try {
+    await dbDelete('hw_categories', cat.id);
+  } catch (err) {
+    return toast('Could not delete category: ' + (err.message || err));
+  }
   if (n) {
-    const { error: e2 } = await supabase.from('transactions').update({ category: 'uncategorised' }).eq('category', cat.name);
-    if (e2) toast('Transactions could not be re-labelled: ' + e2.message);
+    try {
+      await Promise.all(affected.map(t => dbUpdate('transactions', t.id, { category: 'uncategorised' })));
+    } catch (err) {
+      toast('Transactions could not be re-labelled: ' + (err.message || err));
+    }
   }
   toast(`Deleted category "${cat.name}".`);
   await reloadCategories();
@@ -1286,7 +1336,7 @@ function renderCategories() {
   const hint = $('categoriesHint');
   if (!categoriesDbAvailable) {
     hint.hidden = false;
-    hint.textContent = 'Category management needs the "hw_categories" table. Run supabase/categories.sql in the Supabase SQL Editor to enable it. The built-in default list is in use meanwhile.';
+    hint.textContent = 'Category management is unavailable right now — the built-in default list is in use meanwhile.';
     list.replaceChildren();
     return;
   }
@@ -1317,8 +1367,11 @@ function renderCategories() {
 }
 
 async function updateCategory(id, category) {
-  const { error } = await supabase.from('transactions').update({ category }).eq('id', id);
-  if (error) return toast('Could not update category: ' + error.message);
+  try {
+    await dbUpdate('transactions', id, { category });
+  } catch (err) {
+    return toast('Could not update category: ' + (err.message || err));
+  }
   toast('Category updated.');
 }
 const median = arr => { const s = [...arr].sort((a, b) => a - b); const m = Math.floor(s.length / 2); return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
@@ -1636,9 +1689,8 @@ async function runStatementAnalysis() {
   const orig = btn.textContent;
   btn.textContent = 'Saving…';
   try {
-    const user = (await supabase.auth.getUser()).data.user.id;
     const batch = kept.map(r => ({
-      user_id: user, account_id: statementAccount.id,
+      account_id: statementAccount.id,
       name: r.payee.slice(0, 200),
       amount: Math.abs(r.amount),
       currency: statementAccount.currency,
@@ -1648,8 +1700,12 @@ async function runStatementAnalysis() {
       is_imported: true,
       verification_status: 'verified'
     }));
-    const { data: saved, error } = await supabase.from('transactions').insert(batch).select('id,name,amount,currency,category,occurred_on,transaction_type');
-    if (error) return toast(`Could not save statement transactions: ${error.message}`);
+    try {
+      await dbBulkAdd('transactions', batch);
+    } catch (err) {
+      if (stmtPreview) { btn.disabled = false; btn.textContent = orig; }
+      return toast(`Could not save statement transactions: ${err.message || err}`);
+    }
     stmtPreview = null;
     stmtCats = [];
     stmtKeep = [];
@@ -1811,8 +1867,11 @@ function renderStatementHistory() {
 async function saveCategory(id, cat) {
   const row = (DB.transactions || []).find(t => t.id === id);
   if (!row || row.category === cat) return;
-  const { error } = await supabase.from('transactions').update({ category: cat }).eq('id', id);
-  if (error) return toast('Could not update category: ' + error.message);
+  try {
+    await dbUpdate('transactions', id, { category: cat });
+  } catch (err) {
+    return toast('Could not update category: ' + (err.message || err));
+  }
   row.category = cat;
   toast('Category updated.');
   renderStatementHistory();
@@ -1822,19 +1881,25 @@ async function saveCategory(id, cat) {
 
 let aiCat = { busy: false, note: '', rows: [] };
 
-async function invokeFn(name, body) {
-  const { data, error } = await supabase.functions.invoke(name, { body });
-  if (error) {
-    let detail = error.message || 'Unknown error';
-    try {
-      if (error.context && typeof error.context.json === 'function') {
-        const b = await error.context.json();
-        if (b && typeof b.error === 'string') detail = b.error + ' (HTTP ' + error.context.status + ')';
-      }
-    } catch (_) { /* keep generic message */ }
-    throw new Error(detail);
+async function invokeAI(name, body) {
+  const token = auth.currentUser ? await auth.currentUser.getIdToken() : null;
+  let res;
+  try {
+    res = await fetch(`/api/${name}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify(body),
+    });
+  } catch (err) {
+    throw new Error('Network error reaching the AI endpoint.');
   }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data && typeof data.error === 'string' ? data.error : `The AI endpoint returned HTTP ${res.status}.`);
   return data;
+}
+
+async function invokeFn(name, body) {
+  return invokeAI(name, body);
 }
 
 const AI_CAT_CAP = 150;
@@ -1928,8 +1993,11 @@ async function applyAICategory(id) {
   const sel = $('aiCatPanel').querySelector(`[data-ai-cat="${id}"]`);
   const cat = sel ? sel.value : null;
   if (!cat) return toast('Pick a category first.');
-  const { error } = await supabase.from('transactions').update({ category: cat }).eq('id', id);
-  if (error) return toast('Could not update category: ' + error.message);
+  try {
+    await dbUpdate('transactions', id, { category: cat });
+  } catch (err) {
+    return toast('Could not update category: ' + (err.message || err));
+  }
   const t = (DB.transactions || []).find(x => x.id === id);
   if (t) t.category = cat;
   aiCat.rows = aiCat.rows.filter(r => r.id !== id);
@@ -1954,12 +2022,12 @@ async function applyAllAICategories() {
   if (!changed.length) return toast('Nothing to apply — the suggested categories match what is already saved.');
   let ok = 0;
   await Promise.all(changed.map(async p => {
-    const { error } = await supabase.from('transactions').update({ category: p.cat }).eq('id', p.id);
-    if (!error) {
+    try {
+      await dbUpdate('transactions', p.id, { category: p.cat });
       const t = (DB.transactions || []).find(x => x.id === p.id);
       if (t) t.category = p.cat;
       ok++;
-    }
+    } catch (err) { /* skip failed rows */ }
   }));
   toast(`Applied suggestions to ${ok} transaction${ok === 1 ? '' : 's'}.`);
   aiCat.rows = [];
@@ -1972,8 +2040,11 @@ async function applyBulkCategory() {
   const ids = [...histSel];
   if (!ids.length) return;
   if (!cat) return toast('Pick a category first.');
-  const { error } = await supabase.from('transactions').update({ category: cat }).in('id', ids);
-  if (error) return toast('Bulk update failed: ' + error.message);
+  try {
+    await Promise.all(ids.map(id => dbUpdate('transactions', id, { category: cat })));
+  } catch (err) {
+    return toast('Bulk update failed: ' + (err.message || err));
+  }
   toast(`Updated ${ids.length} transaction${ids.length === 1 ? '' : 's'} to ${cat}.`);
   histSel.clear();
   await refresh();
@@ -1985,8 +2056,11 @@ async function applyBulkDelete() {
   if (!ids.length) return;
   const n = ids.length;
   if (!confirm(`Delete ${n} imported transaction${n === 1 ? '' : 's'} permanently? This cannot be undone.`)) return;
-  const { error } = await supabase.from('transactions').delete().in('id', ids);
-  if (error) return toast('Delete failed: ' + error.message);
+  try {
+    await dbBulkDelete('transactions', ids);
+  } catch (err) {
+    return toast('Delete failed: ' + (err.message || err));
+  }
   toast(`Deleted ${n} transaction${n === 1 ? '' : 's'}.`);
   histSel.clear();
   await refresh();
@@ -2013,15 +2087,21 @@ function addSuggestionToRecurring(sug, account) {
 
 async function setVerified(kind, row) {
   const table = kind === 'account' ? 'accounts' : 'investments';
-  const { error } = await supabase.from(table).update({ verification_status: 'verified' }).eq('id', row.id);
-  if (error) return toast(`Could not verify: ${error.message}`);
+  try {
+    await dbUpdate(table, row.id, { verification_status: 'verified' });
+  } catch (err) {
+    return toast(`Could not verify: ${err.message || err}`);
+  }
   toast('Marked as verified.');
   await refresh();
 }
 
 async function toggleRecurring(item) {
-  const { error } = await supabase.from('recurring').update({ active: !item.active }).eq('id', item.id);
-  if (error) return toast(`Could not update: ${error.message}`);
+  try {
+    await dbUpdate('recurring', item.id, { active: !item.active });
+  } catch (err) {
+    return toast(`Could not update: ${err.message || err}`);
+  }
   await refresh();
 }
 
@@ -2029,8 +2109,11 @@ async function deleteRow(kind, row) {
   const label = kind === 'account' ? 'account' : kind === 'recurring' ? 'payment' : 'record';
   if (!confirm(`Delete ${label} "${row.name}" permanently? This cannot be undone.`)) return;
   const table = kind === 'recurring' ? 'recurring' : kind === 'account' ? 'accounts' : 'investments';
-  const { error } = await supabase.from(table).delete().eq('id', row.id);
-  if (error) return toast(`Could not delete: ${error.message}`);
+  try {
+    await dbDelete(table, row.id);
+  } catch (err) {
+    return toast(`Could not delete: ${err.message || err}`);
+  }
   toast('Deleted.');
   await refresh();
 }
@@ -2047,16 +2130,18 @@ function render() {
 /* ---------------------------------------------------------------- init */
 
 async function init() {
-  if (SUPABASE_URL.includes('YOUR_') || SUPABASE_ANON_KEY.includes('YOUR_')) return authGate(true);
-  const isRecoveryLink = window.location.hash.includes('type=recovery') || new URLSearchParams(window.location.search).get('type') === 'recovery';
-  supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
-  const { data: { session } } = await supabase.auth.getSession();
-  if (session && isRecoveryLink) passwordUpdateGate();
-  else if (session) await refresh();
+  const params = new URLSearchParams(window.location.search);
+  const oobCode = params.get('oobCode');
+  if (oobCode) return recoverGate(oobCode);
+  if (auth.currentUser) await refresh();
   else authGate();
-  supabase.auth.onAuthStateChange(async (event, session) => {
-    if (event === 'PASSWORD_RECOVERY') return passwordUpdateGate();
-    if (session && document.querySelector('.auth-screen')) { document.querySelector('.auth-screen').remove(); await refresh(); }
+  onAuthStateChanged(auth, async (user) => {
+    const screen = document.querySelector('.auth-screen');
+    if (user) {
+      if (screen) { screen.remove(); await refresh(); }
+    } else if (!screen) {
+      authGate();
+    }
   });
 }
 
@@ -2082,6 +2167,7 @@ document.querySelectorAll('[data-more-nav]').forEach(btn => btn.onclick = () => 
   else if (target === 'advice') switchView('advice');
 });
 $('btnExportBackup').onclick = exportBackup;
+$('btnRestoreBackup').onclick = importBackup;
 
 document.querySelectorAll('.manage-tabs button').forEach(b => b.onclick = () => switchManageTab(b.dataset.tab));
 $('btnAddAccount').onclick = () => openAccountModal();
@@ -2092,7 +2178,7 @@ $('btnAddRecurring').onclick = () => openRecurringModal();
 $('btnAddRecurringTop').onclick = () => openRecurringModal();
 $('btnReview').onclick = () => switchView('manage');
 $('resetPassword').onclick = passwordResetRequestGate;
-$('signOut').onclick = async () => { await supabase.auth.signOut(); window.location.reload(); };
+$('signOut').onclick = async () => { await signOut(auth); window.location.reload(); };
 
 document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => closeModal(b.dataset.close));
 document.querySelectorAll('.modal-backdrop').forEach(m => m.onclick = e => { if (e.target === m) closeModal(m.id); });

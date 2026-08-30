@@ -1,7 +1,7 @@
 # Happy Wallet — Requirements (v1)
 
 Private, personal finance app for a single user living across the UK and the Netherlands.
-All data is entered manually and stored in Supabase (Postgres + row-level security).
+All data is entered manually and stored in Firebase (Firestore + per-user rules; previously Supabase/Postgres + RLS).
 
 ## Purpose
 
@@ -132,6 +132,18 @@ supabase secrets set OPENAI_MODEL=…                # optional; default gpt-4o-
 - **More → Data backup** downloads every stored table (accounts, investments, recurring, valuations, transactions, category rules) as a single portable JSON file.
 - The backup is user-scoped columns free (no account id inside), so it can be restored under a different account or used to migrate to another backend.
 - This export is the safety net used by the ongoing Supabase → Firebase migration: export once now, import into the new build on first run.
+
+#### Restore
+
+- **More → Restore data** rebuilds all collections from a backup file after a destructive confirmation; it wipes `accounts`, `investments`, `recurring`, `valuations`, `transactions` and `hw_categories` for the signed-in user, then bulk-adds the backup's rows. Used for the one-time migration from Supabase.
+
+## 6e. Supabase → Firebase migration (status)
+
+- Backend replaced: Firestore replaces Postgres, Firebase Auth (email/password) replaces Supabase Auth (Google sign-in removed), and the AI edge functions moved to **Cloudflare Pages Functions** at `/api/advice` + `/api/categorise` (files in [functions/api/](./functions/api/), config in [wrangler.toml](./wrangler.toml), `nodejs_compat` compatibility flag enabled).
+- Client: `db.js` is the Firestore facade (`dbList` / `dbInsert` / `dbUpdate` / `dbDelete` / `dbBulkAdd` / `dbBulkDelete`); no `supabase` client remains in `app.js`. IDs are Firestore document ids; sorting is client-side. `firestore.rules` scope all reads/writes to `request.auth.uid == resource.data.userId`.
+- Hosting: Cloudflare Pages (static + functions, free tier) deploys from the GitHub repo root; `_routes.json` limits function invocations to `/api/*` so static assets stay on the unlimited free tier. The previous Netlify deployment is retired.
+- When the migration cutover happens: 1) More → Data backup on the current live build, 2) release the Firebase build, 3) sign in with the same email and 4) More → Restore data.
+- Remaining references (historical, no longer used): `supabase/functions/`, `supabase/schema.sql`, `netlify.toml` (deleted) and the setup/`supabase` CLI sections below; `service-worker.js` still bypasses Supabase URLs in addition to Firebase/googleapis.
 
 ## Multi-currency handling
 
