@@ -77,8 +77,6 @@
 .modal-backdrop{z-index:9}
 .edit-grid{width:100%;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:14px}
 .form-area select{width:100%;display:block;margin-top:5px;border:1px solid #cbd4ce;border-radius:6px;padding:9px;font:14px "DM Sans";background:#fffdf9;color:#22302c}
-.fx-preview{font:500 12px "DM Mono";color:#2f443d;background:#f0eee7;border-radius:7px;padding:9px 12px;margin-bottom:14px;display:none}
-.fx-preview.show{display:block}
 .rate-badge{margin-left:auto}
 
 /* -------- combined net worth (GBP) -------- */
@@ -153,6 +151,12 @@
 .cat-meta small{font-size:11px;color:var(--muted)}
 .cat-select{border:1px solid #cbd4ce;border-radius:6px;padding:6px 8px;font:600 11px "DM Sans",sans-serif;background:#fff;color:#22302c}
 .cat-select:focus{outline:2px solid var(--green)}
+.ai-cat-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;background:#f6f4ee;border:1px solid #e4e0d7;border-radius:8px;padding:12px;margin:0 0 10px}
+.ai-cat-head b{display:block;font-size:13px;color:#22302c}
+.ai-cat-head p{margin:3px 2px 0}
+.ai-cat-head .m-actions{margin-left:auto}
+.ai-cat-row .cat-select{width:auto;min-width:150px}
+.ai-cat-panel{margin:0 0 12px}
 .upload-zone input{display:none}.upload-zone{position:relative;transition:border-color .15s,background .15s}.upload-ico{font-size:20px;color:#5b6b64;line-height:1}.upload-main{font-weight:700;color:#23332d;font-size:14px}.upload-sub{font-size:12px;color:#8a9790}.upload-zone.dragover{border-color:#2f8f63;background:#eff8f3}.save-button[disabled]{opacity:.45;cursor:not-allowed;pointer-events:none}#sPreview{margin-bottom:6px}.preview-ok{font:600 13px "DM Sans";color:#2f8f63;background:#eef8f2;border:1px solid #cde9d8;border-radius:8px;padding:10px 12px;margin:8px 0 0}.preview-warn{font:500 13px/1.5 "DM Sans";color:#8a5a00;background:#fdf3df;border:1px solid #f0dfae;border-radius:8px;padding:10px 12px;margin:8px 0 0}.preview-head{display:flex;flex-direction:column;gap:2px;margin:8px 0}.preview-head h4{margin:0;font-size:14px}.preview-file{font-size:12px;color:#8a9790}.preview-chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}.preview-chip{font:500 12px "DM Sans";padding:4px 9px;border-radius:999px;background:#eef1ee;color:#44524c}.preview-chip b{color:#1f2f28}.preview-chip.warn{background:#fdf3df;color:#8a5a00}.preview-table-wrap{margin-top:4px}.preview-table{width:100%;border-collapse:collapse;font:500 13px "DM Sans";color:#2b3a34}.preview-table th{text-align:left;font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:#8a9790;padding:4px 6px;border-bottom:1px solid #e3e9e5}.preview-table td{padding:5px 6px;border-bottom:1px solid #eef1ee;vertical-align:top}.preview-table th.num,.preview-table td.num{text-align:right;white-space:nowrap}
 /* ---- statement import page ---- */
 .back-top{border:1px solid #cbd4ce;background:#fff;color:#2b3a34;border-radius:8px;padding:9px 14px;font:600 13px "DM Sans";cursor:pointer;white-space:nowrap}
@@ -414,6 +418,8 @@
 .cat-meta small{color:#8b7d62}
 .cat-select{background:#0d0b08;border-color:#4a3b26;color:#e9dfc6}
 .cat-select:focus{outline:2px solid #dfb25c}
+.ai-cat-head{background:#12100c;border-color:#2e261a}
+.ai-cat-head b{color:#e9dfc6}
 
 /* ---- previews & tables ---- */
 .preview-ok{color:#7fd6a4;background:rgba(63,158,120,.08);border-color:#2e4a3a}

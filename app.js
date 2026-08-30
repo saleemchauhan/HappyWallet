@@ -22,7 +22,7 @@ const toast = message => {
   setTimeout(() => el.remove(), 5000);
 };
 
-const DB = { accounts: [], investments: [], recurring: [], transfers: [] };
+const DB = { accounts: [], investments: [], recurring: [] };
 let investmentPerfAvailable = false;
 const FX = { eurPerGbp: 1.132, gbpPerEur: 0.8834, usdPerGbp: 1.28, gbpPerUsd: 0.7813, date: null, live: false };
 const horizon = 30;
@@ -91,16 +91,6 @@ async function loadRate() {
   FX.live = false;
 }
 
-async function getRate(src, dst) {
-  if (src === dst) return 1;
-  if (src === 'GBP' && dst === 'EUR') return FX.eurPerGbp;
-  if (src === 'EUR' && dst === 'GBP') return FX.gbpPerEur;
-  try {
-    const r = await (await fetch(`https://api.frankfurter.app/latest?from=${src}&to=${dst}`)).json();
-    return r && r.rates ? Number(r.rates[dst] || 1) : 1;
-  } catch { return 1; }
-}
-
 async function fetchAll() {
   const q = async (table, cols, order) => { const { data, error } = await supabase.from(table).select(cols).order(order); if (error) toast(`Could not load ${table}: ${error.message}`); return data || []; };
   DB.accounts = await q('accounts', 'id,name,institution,balance,country,currency,annual_interest_rate,rate_type,interest_payout_frequency,verification_status,created_at', 'created_at');
@@ -118,7 +108,6 @@ async function fetchAll() {
     DB.investments = invRes.data || [];
   }
   DB.recurring = await q('recurring', 'id,name,kind,amount,currency,frequency,day_of_month,next_due_date,account_id,active,notes,created_at', 'created_at');
-  DB.transfers = await q('transfers', 'id,from_account_id,to_account_id,amount,currency,fx_rate,transferred_on,notes', 'transferred_on');
   DB.valuations = await q('valuations', 'id,entity_type,entity_id,value,recorded_on,created_at', 'recorded_on');
   DB.transactions = await q('transactions', 'id,account_id,name,amount,currency,transaction_type,category,occurred_on,is_imported', 'occurred_on');
   await loadCategories();
@@ -360,7 +349,7 @@ function renderOverview() {
 
   const flagged = DB.accounts.filter(a => a.verification_status !== 'archived' && monthlyBuckets(a, projectMonths + 1).some(x => x.min < -0.005 || x.end < -0.005));
   const flows = [...currencies].map(c => ({ c, ...currencyFlow(c, 90) }));
-  $('cashflowStrip').innerHTML = `<div class="summary-head"><h3>Next ${projectMonths} months</h3><span class="fx-note">Recurring payments, interest & transfers</span></div>` +
+  $('cashflowStrip').innerHTML = `<div class="summary-head"><h3>Next ${projectMonths} months</h3><span class="fx-note">Recurring payments & interest</span></div>` +
     flows.map(f => `<div class="flow-line"><span>${f.c}</span><span class="in">+${fmt(f.in)} in</span><span class="out">−${fmt(f.out)} out</span><b>net ${fmt(f.net, f.c)}</b></div>`).join('') +
     (flagged.length ? `<div class="flow-warn">⚠ ${flagged.length} account${flagged.length === 1 ? '' : 's'} could dip below zero in the next ${projectMonths} months — <button class="more" data-view="cashflow">see full projection</button></div>` : '');
 
@@ -392,10 +381,7 @@ function renderAccountsList() {
     small.textContent = [a.institution, a.country, a.annual_interest_rate != null ? `${Number(a.annual_interest_rate).toFixed(2)}%${a.rate_type ? ' ' + a.rate_type : ''}` : null, a.verification_status === 'draft' ? 'Needs review' : null].filter(Boolean).join(' · ');
     copy.append(name, small);
     const bal = document.createElement('span'); bal.className = 'm-balance'; bal.textContent = fmt(a.balance, a.currency);
-    const actions = document.createElement('div'); actions.className = 'm-actions';
-    const tr = document.createElement('button'); tr.textContent = '⇄ Transfer'; tr.onclick = e => { e.stopPropagation(); openTransferModal(a.id); };
-    actions.append(tr);
-    row.append(logo, copy, bal, actions);
+    row.append(logo, copy, bal);
     list.append(row);
   });
 }
@@ -803,12 +789,6 @@ function buildSnapshot() {
     L.push('RECURRING (monthly, projected):');
     recs.forEach(r => L.push('  ' + (r.kind === 'salary' ? '+' : '−') + ' ' + r.name + ' (' + r.kind + ') ' + fmt(r.amount, r.currency, 0) + ' → ' + (accountById(r.account_id)?.name || 'unknown account')));
   }
-  const ups = DB.transfers.filter(t => t.transferred_on && t.transferred_on >= today);
-  if (ups.length) {
-    L.push('');
-    L.push('UPCOMING TRANSFERS:');
-    ups.forEach(t => L.push('  • ' + fmt(t.amount, t.currency, 2) + ' ' + (accountById(t.from_account_id)?.name || '?') + ' → ' + (accountById(t.to_account_id)?.name || '?') + ' on ' + t.transferred_on + (t.fx_rate ? ' (rate ' + t.fx_rate + ')' : '')));
-  }
   if (accs.length) {
     L.push('');
     L.push('3-MONTH PROJECTION (monthly roll-up):');
@@ -933,10 +913,10 @@ function switchView(view) {
 
 function openModal(id) { $(id).classList.add('show'); $(id).setAttribute('aria-hidden', 'false'); }
 function closeModal(id) { $(id).classList.remove('show'); $(id).setAttribute('aria-hidden', 'true'); }
-function closeAllModals() { ['accountModal', 'investmentModal', 'recurringModal', 'transferModal'].forEach(closeModal); }
+function closeAllModals() { ['accountModal', 'investmentModal', 'recurringModal'].forEach(closeModal); }
 
-function accountOptions(selectedId, excludeId) {
-  return DB.accounts.filter(a => a.verification_status !== 'archived' && a.id !== excludeId)
+function accountOptions(selectedId) {
+  return DB.accounts.filter(a => a.verification_status !== 'archived')
     .map(a => `<option value="${a.id}"${a.id === selectedId ? ' selected' : ''}>${esc(a.name)} · ${fmt(a.balance, a.currency)}</option>`).join('');
 }
 
@@ -990,36 +970,11 @@ function openRecurringModal(item = null) {
   openModal('recurringModal');
 }
 
-function openTransferModal(fromId = null) {
-  const firstId = DB.accounts.find(a => a.verification_status !== 'archived')?.id || '';
-  const from = fromId || firstId;
-  const to = DB.accounts.find(a => a.verification_status !== 'archived' && a.id !== from)?.id || '';
-  $('tFrom').innerHTML = accountOptions(from);
-  $('tTo').innerHTML = accountOptions('', from);
-  $('tFrom').value = from;
-  $('tTo').value = to;
-  $('tAmount').value = '';
-  $('tDate').value = todayISO();
-  updateFxPreview();
-  openModal('transferModal');
-}
-
 function accountById(id) { return DB.accounts.find(a => a.id === id); }
 
 function onRecurringAccountChange() {
   const acc = accountById($('rAccount').value);
   if (acc && (['EUR', 'GBP', 'USD'].includes(acc.currency))) $('rCurrency').value = acc.currency;
-}
-
-async function updateFxPreview() {
-  const from = accountById($('tFrom').value), to = accountById($('tTo').value);
-  const amount = Number($('tAmount').value);
-  const box = $('fxPreview');
-  if (!from || !to || amount <= 0) { box.classList.remove('show'); return; }
-  if (from.currency === to.currency) { box.classList.remove('show'); return; }
-  const rate = await getRate(from.currency, to.currency);
-  box.classList.add('show');
-  box.innerHTML = `${from.currency} → ${to.currency} · 1 ${from.currency} = ${rate.toFixed(4)} ${to.currency}<br>≈ ${fmt(amount * rate, to.currency, 2)} will be credited to ${esc(to.name)}`;
 }
 
 /* -------------------------------------------------------------- save */
@@ -1109,33 +1064,6 @@ async function saveRecurring() {
   if (result.error) return toast(`Could not save payment: ${result.error.message}`);
   toast(editing.id ? 'Payment updated.' : 'Payment scheduled.');
   closeModal('recurringModal');
-  await refresh();
-}
-
-async function saveTransfer() {
-  const from = accountById($('tFrom').value), to = accountById($('tTo').value);
-  const amount = Number($('tAmount').value);
-  if (!from || !to) return toast('Choose both accounts.');
-  if (from.id === to.id) return toast('Choose two different accounts.');
-  if (!Number.isFinite(amount) || amount <= 0) return $('tAmount').focus();
-  if (amount > Number(from.balance) + 0.005) return toast(`Amount exceeds the balance of ${from.name}.`);
-  const cross = from.currency !== to.currency;
-  const rate = cross ? await getRate(from.currency, to.currency) : 1;
-  const srcBal = Number(from.balance) - amount;
-  const dstBal = Number(to.balance) + (cross ? amount * rate : amount);
-  const u1 = await supabase.from('accounts').update({ balance: Number(srcBal.toFixed(2)) }).eq('id', from.id);
-  const u2 = await supabase.from('accounts').update({ balance: Number(dstBal.toFixed(2)) }).eq('id', to.id);
-  if (u1.error || u2.error) return toast('Transfer failed — balances unchanged on one side. Check your connection.');
-  const r = await supabase.from('transfers').insert({
-    user_id: (await supabase.auth.getUser()).data.user.id,
-    from_account_id: from.id, to_account_id: to.id,
-    amount, currency: from.currency,
-    fx_rate: cross ? rate : null,
-    transferred_on: $('tDate').value || todayISO(), notes: null
-  });
-  if (r.error) return toast(`Transfer recorded but log failed: ${r.error.message}`);
-  toast(`Moved ${fmt(amount, from.currency)} to ${to.name}.`);
-  closeModal('transferModal');
   await refresh();
 }
 
@@ -1867,6 +1795,155 @@ async function saveCategory(id, cat) {
   renderStatementHistory();
 }
 
+/* ------------------------------------- AI category suggestions */
+
+let aiCat = { busy: false, note: '', rows: [] };
+
+async function invokeFn(name, body) {
+  const { data, error } = await supabase.functions.invoke(name, { body });
+  if (error) {
+    let detail = error.message || 'Unknown error';
+    try {
+      if (error.context && typeof error.context.json === 'function') {
+        const b = await error.context.json();
+        if (b && typeof b.error === 'string') detail = b.error + ' (HTTP ' + error.context.status + ')';
+      }
+    } catch (_) { /* keep generic message */ }
+    throw new Error(detail);
+  }
+  return data;
+}
+
+const AI_CAT_CAP = 150;
+
+function aiCatSigned(t) { return t.type === 'expense' ? -t.amount : t.amount; }
+
+async function runAISuggestions() {
+  if (aiCat.busy) return;
+  let candidates = histRows().filter(histMatches);
+  if (histDupOnly) {
+    const dupCount = new Map();
+    histRows().forEach(r => { const k = txKey(r.date, r.type === 'expense' ? -r.amount : r.amount, r.name); dupCount.set(k, (dupCount.get(k) || 0) + 1); });
+    candidates = candidates.filter(r => dupCount.get(txKey(r.date, r.type === 'expense' ? -r.amount : r.amount, r.name)) > 1);
+  }
+  if (!candidates.length) return toast('No transactions match the current filters — adjust the filters or search first.');
+  const send = candidates.slice(0, AI_CAT_CAP).map((t, i) => ({
+    label: 'R' + i, id: t.id, name: t.name, date: t.date,
+    amount: aiCatSigned(t), currency: t.currency, account: t.account
+  }));
+  const btn = $('btnAISuggest');
+  btn.disabled = true;
+  btn.textContent = 'Thinking…';
+  aiCat.busy = true;
+  try {
+    const data = await invokeFn('categorise', { rows: send, categories: CATEGORIES });
+    const byLabel = new Map((data.suggestions || []).map(s => [s.id, s.category]));
+    aiCat.rows = send.map(s => ({
+      ...s,
+      current: (DB.transactions || []).find(x => x.id === s.id)?.category || 'uncategorised',
+      suggested: byLabel.get(s.label) || null
+    }));
+    const note = data.submitted < candidates.length
+      ? `You have ${candidates.length} matching transactions — suggestions cover the first ${data.submitted}. Narrow the filters (e.g. category = uncategorised) to review the rest.`
+      : `${data.matched} of ${data.submitted} lines classified. Payee names and amounts were sent to your configured AI provider.`;
+    renderAICatPanel(note);
+  } catch (err) {
+    toast('AI suggestions failed: ' + (err.message || err));
+  } finally {
+    aiCat.busy = false;
+    btn.disabled = false;
+    btn.textContent = '✦ AI suggest categories';
+  }
+}
+
+function aiCatRowHtml(r) {
+  const changed = r.suggested && r.suggested !== r.current;
+  const tag = changed
+    ? `<span class="imp-tag new">suggest ${esc(r.suggested)}</span>`
+    : r.suggested === r.current
+      ? '<span class="imp-tag">matches</span>'
+      : '<span class="imp-tag">no suggestion</span>';
+  return `<div class="cat-row ai-cat-row">
+      ${tag}
+      <div class="cat-meta">
+        <b>${esc(r.name)}</b>
+        <small>${esc(r.date)} · ${fmt(aiCatSigned(r), r.currency, 2)} · ${esc(r.account)} · was <b>${esc(r.current)}</b></small>
+      </div>
+      <select class="cat-select" data-ai-cat="${r.id}" aria-label="Category for ${esc(r.name)}">${categoryOptions(r.suggested || r.current)}</select>
+      <div class="m-actions">
+        <button class="save-button" data-ai-apply="${r.id}">Apply</button>
+        <button class="ghost-button" data-ai-drop="${r.id}" title="Remove from list">✕</button>
+      </div>
+    </div>`;
+}
+
+function renderAICatPanel(note) {
+  const panel = $('aiCatPanel');
+  if (!aiCat.rows.length) { panel.hidden = true; panel.innerHTML = ''; return; }
+  aiCat.note = note != null ? note : aiCat.note;
+  const changed = aiCat.rows.filter(r => r.suggested && r.suggested !== r.current).length;
+  panel.hidden = false;
+  panel.innerHTML = `
+    <div class="ai-cat-head">
+      <div>
+        <b>AI category suggestions · review before applying</b>
+        <p class="imp-hint">${esc(aiCat.note)} Each row has a suggestion in the dropdown — you can adjust it. Nothing is saved until you press Apply.</p>
+      </div>
+      <div class="m-actions">
+        <button class="save-button" data-ai-apply-all>Apply all${changed ? ` (${changed})` : ''}</button>
+        <button class="ghost-button danger" data-ai-discard>Discard</button>
+      </div>
+    </div>
+    <div class="cat-review">${aiCat.rows.map(aiCatRowHtml).join('')}</div>`;
+  panel.querySelectorAll('[data-ai-apply]').forEach(b => b.onclick = () => applyAICategory(b.dataset.aiApply));
+  panel.querySelectorAll('[data-ai-drop]').forEach(b => b.onclick = () => dropAICategory(b.dataset.aiDrop));
+  if (panel.querySelector('[data-ai-apply-all]')) panel.querySelector('[data-ai-apply-all]').onclick = applyAllAICategories;
+  panel.querySelector('[data-ai-discard]').onclick = () => { aiCat.rows = []; renderAICatPanel(); };
+}
+
+async function applyAICategory(id) {
+  const sel = $('aiCatPanel').querySelector(`[data-ai-cat="${id}"]`);
+  const cat = sel ? sel.value : null;
+  if (!cat) return toast('Pick a category first.');
+  const { error } = await supabase.from('transactions').update({ category: cat }).eq('id', id);
+  if (error) return toast('Could not update category: ' + error.message);
+  const t = (DB.transactions || []).find(x => x.id === id);
+  if (t) t.category = cat;
+  aiCat.rows = aiCat.rows.filter(r => r.id !== id);
+  toast(`Category updated → ${cat}.`);
+  renderAICatPanel();
+  renderStatementHistory();
+}
+
+function dropAICategory(id) {
+  aiCat.rows = aiCat.rows.filter(r => r.id !== id);
+  renderAICatPanel();
+}
+
+async function applyAllAICategories() {
+  const rows = aiCat.rows;
+  if (!rows.length) return;
+  const picks = rows.map(r => {
+    const sel = $('aiCatPanel').querySelector(`[data-ai-cat="${r.id}"]`);
+    return { id: r.id, cat: sel ? sel.value : r.current };
+  });
+  const changed = picks.filter(p => p.cat !== ((DB.transactions || []).find(x => x.id === p.id)?.category || 'uncategorised'));
+  if (!changed.length) return toast('Nothing to apply — the suggested categories match what is already saved.');
+  let ok = 0;
+  await Promise.all(changed.map(async p => {
+    const { error } = await supabase.from('transactions').update({ category: p.cat }).eq('id', p.id);
+    if (!error) {
+      const t = (DB.transactions || []).find(x => x.id === p.id);
+      if (t) t.category = p.cat;
+      ok++;
+    }
+  }));
+  toast(`Applied suggestions to ${ok} transaction${ok === 1 ? '' : 's'}.`);
+  aiCat.rows = [];
+  renderAICatPanel();
+  renderStatementHistory();
+}
+
 async function applyBulkCategory() {
   const cat = $('hBulkCat') ? $('hBulkCat').value : '';
   const ids = [...histSel];
@@ -1989,8 +2066,6 @@ $('btnAddPension').onclick = () => { modalAddKind = 'pension'; openInvestmentMod
 $('btnAddCategory').onclick = () => renderCategoryEditor(null);
 $('btnAddRecurring').onclick = () => openRecurringModal();
 $('btnAddRecurringTop').onclick = () => openRecurringModal();
-$('btnTransferTop').onclick = () => openTransferModal();
-$('btnTransfer').onclick = () => openTransferModal();
 $('btnReview').onclick = () => switchView('manage');
 $('resetPassword').onclick = passwordResetRequestGate;
 $('signOut').onclick = async () => { await supabase.auth.signOut(); window.location.reload(); };
@@ -2002,11 +2077,9 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') closeAllModa
 $('saveAccount').onclick = saveAccount;
 $('saveInvestment').onclick = saveInvestment;
 $('saveRecurring').onclick = saveRecurring;
-$('saveTransfer').onclick = saveTransfer;
 
 $('aCountry').onchange = e => { const d = { NL: 'EUR', UK: 'GBP', Other: 'EUR' }[e.target.value]; if (d) $('aCurrency').value = d; };
 $('rAccount').onchange = onRecurringAccountChange;
-['tFrom', 'tTo', 'tAmount'].forEach(id => $(id).oninput = updateFxPreview);
 $('sFile').onchange = e => {
   const f = e.target.files && e.target.files[0];
   if (!f || !statementAccount) return;
@@ -2043,6 +2116,7 @@ $('sAccountSel').onchange = e => {
   if (stmtPreview) resetStatementPage();
 };
 $('hDupOnly').onchange = e => { histDupOnly = e.target.checked; renderStatementHistory(); };
+$('btnAISuggest').onclick = runAISuggestions;
 document.querySelectorAll('[data-stmt-tab]').forEach(b => b.onclick = () => switchStmtTab(b.dataset.stmtTab));
 $('hSearch').oninput = e => { histQ = (e.target.value || '').trim().toLowerCase(); renderStatementHistory(); };
 $('hAccount').onchange = e => { histAccount = e.target.value; renderStatementHistory(); };

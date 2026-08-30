@@ -40,7 +40,7 @@
       <main>
         <header class="topbar">
           <div class="date-picker"><span id="viewTitle">Overview</span></div>
-          <div class="top-actions"><button class="add-button" id="btnAddRecurringTop">＋ Add payment</button><button class="add-button" id="btnTransferTop">⇄ Transfer</button></div>
+          <div class="top-actions"><button class="add-button" id="btnAddRecurringTop">＋ Add payment</button></div>
         </header>
 
         <section class="page-content" id="view-overview">
@@ -63,7 +63,7 @@
 
           <div class="content-grid">
             <article class="panel cash-panel">
-              <div class="panel-header"><div><h2>Bank accounts</h2><p>Only verified accounts count toward totals.</p></div><div class="panel-actions"><button class="more" id="btnTransfer">Transfer →</button></div></div>
+              <div class="panel-header"><div><h2>Bank accounts</h2><p>Only verified accounts count toward totals.</p></div></div>
               <div class="source-note" id="fxNote"></div>
               <div id="accountsList" aria-live="polite"></div>
             </article>
@@ -234,7 +234,9 @@
               <label class="dup-filter"><input type="checkbox" id="hDupOnly" /> Only duplicates</label>
               <select class="hist-filter" id="hAccount" aria-label="Filter by account"><option value="all">All accounts</option></select>
               <select class="hist-filter" id="hCategory" aria-label="Filter by category"><option value="all">All categories</option></select>
+              <button class="ghost-button" id="btnAISuggest" type="button">✦ AI suggest categories</button>
             </div>
+            <div class="ai-cat-panel" id="aiCatPanel" hidden></div>
             <div class="hist-toolbar" id="histToolbar" hidden></div>
             <div class="preview-table-wrap hist-scroll" id="histWrap">
               <table class="preview-table" id="histTable">
@@ -313,23 +315,6 @@
         </div>
         <label style="flex:1;display:flex;align-items:center;gap:8px"><input id="rActive" type="checkbox" checked /> Active</label>
         <button class="save-button" id="saveRecurring">Save payment</button>
-      </div>
-    </section></div>
-
-    <!-- Transfer modal -->
-    <div class="modal-backdrop" id="transferModal" aria-hidden="true"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="transferTitle">
-      <button class="close" data-close="transferModal" aria-label="Close">×</button>
-      <div class="modal-icon">⇄</div>
-      <p class="eyebrow">TRANSFER</p><h2 id="transferTitle">Move money between accounts</h2>
-      <div class="form-area show">
-        <div class="edit-grid">
-          <label>From account<select id="tFrom"></select></label>
-          <label>To account<select id="tTo"></select></label>
-          <label>Amount<input id="tAmount" type="number" min="0" step="0.01" /></label>
-          <label>Date<input id="tDate" type="date" /></label>
-        </div>
-        <div class="fx-preview" id="fxPreview"></div>
-        <button class="save-button" id="saveTransfer">Transfer</button>
       </div>
     </section></div>
 

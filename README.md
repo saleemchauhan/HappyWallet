@@ -24,7 +24,7 @@ Data association for an existing email/password account that uses the same confi
 
 Upload statements from this computer: **Manage → an account → Statement**, choose the CSV file and press **Analyze statement**. Imported rows are stored and tagged with a category, feed the Overview analysis and the AI Advice view, and drive recurring/anomaly suggestions.
 
-**Statement CSV format**: headers `Date, Description, Amount`, one row per transaction, `Amount` signed — negative = debit, positive = credit. After an import, a **category review** list shows every row's auto-assigned category with a dropdown to correct it (changes save instantly and feed the AI advice).
+**Statement CSV format**: headers `Date, Description, Amount`, one row per transaction, `Amount` signed — negative = debit, positive = credit. After an import, a **category review** list shows every row's auto-assigned category with a dropdown to correct it (changes save instantly and feed the AI advice). In **Statements → Past statements** you can also let the AI suggest categories for the filtered transactions and review/apply them one by one (edge function `categorise`, same `OPENAI_API_KEY` secret as AI advice; deploy with `supabase functions deploy categorise`).
 
 ## Data safety model
 

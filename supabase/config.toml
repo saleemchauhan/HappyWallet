@@ -1,3 +1,6 @@
 project_id = "happywallet"
 [functions.advice]
 verify_jwt = true
+
+[functions.categorise]
+verify_jwt = true

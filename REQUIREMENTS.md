@@ -58,7 +58,7 @@ The current static prototype shows these; they are **not** part of v1 and should
 
 - Add, edit, verify (draft → verified), delete bank accounts.
 - Fields: name, institution, **country** (NL / UK / Other), **currency** (EUR / GBP / USD), balance, interest rate (optional), **interest payout frequency** (daily / weekly / monthly / yearly / none).
-- **Value updates**: changing the balance records the update with its **as-of date** (defaults to today). Update history is kept in a `valuations` log; every manual edit appends one entry. A transfer adjusts the balance directly without creating a valuation entry.
+- **Value updates**: changing the balance records the update with its **as-of date** (defaults to today). Update history is kept in a `valuations` log; every manual edit appends one entry.
 - Draft accounts excluded from totals until verified.
 
 ### 4. Manage — Investments
@@ -75,14 +75,7 @@ The current static prototype shows these; they are **not** part of v1 and should
 - Fields: pension provider, current **value**, **currency**, market (optional), notes (optional).
 - Verified pension values count toward the invested / net-worth totals.
 
-### 6. Transfers
-
-- Quick, easy flow for moving money between own accounts: **From account → To account → amount → date**.
-- When accounts use different currencies, record the **reference FX rate** at the time of transfer (for context only — never used to rewrite stored values).
-- A transfer decreases the source account's balance and increases the target account's balance in one step; net worth is unchanged.
-- Reachable from the Overview quick action and from the account list.
-
-### 7. Statement import & analysis (per bank account)
+### 6. Statement import & analysis (per bank account)
 
 - Each bank account in Manage has an **Import statement** action.
 - Upload a **CSV** statement only (PDF import is out of v1 scope).
@@ -96,15 +89,30 @@ The current static prototype shows these; they are **not** part of v1 and should
   - irregular spacing in a detected recurring series (a missed or extra occurrence).
 - All statement detection is deterministic rule-based code that runs in the browser; nothing is sent to a server for it.
 
-### 7b. AI advice (LLM)
+### 6b. AI advice (LLM)
 
 - Dedicated **Advice** view: an AI financial coach that analyses the user's data and answers follow-up questions in a short chat.
 - Nothing is sent until the user presses **"Analyse my finances"**. The app then:
-  1. builds a compact text **snapshot** in the browser (per-currency net worth, accounts with interest settings, investments & dividend yields, monthly recurring items, upcoming transfers, 3-month projections with negative-month flags, spending/income by category, reference FX rates), and
+  1. builds a compact text **snapshot** in the browser (per-currency net worth, accounts with interest settings, investments & dividend yields, monthly recurring items, 3-month projections with negative-month flags, spending/income by category, reference FX rates), and
   2. POSTs it (plus the conversation so far) to a Supabase **Edge Function** `advice`, which verifies the user's JWT and forwards to the configured LLM.
 - The LLM is **OpenAI-compatible** and fully configurable via secrets: `OPENAI_API_KEY` (required), `OPENAI_BASE_URL` (default `https://api.openai.com/v1`), `OPENAI_MODEL` (default `gpt-4o-mini`). No provider key lives in the browser.
 - The model is instructed to be a pragmatic coach: base answers only on the snapshot, prioritise flagged negatives/obligations, never invent figures, use the user's language, and add a qualified disclaimer for investing/tax/legal advice.
 - Conversation history is kept in-memory per session (nothing is stored server-side or in the database).
+
+### 6c. AI category suggestions
+
+- In **Statements → Past statements**, an **"✦ AI suggest categories"** button sends the currently filtered transactions to the configured LLM and returns a category suggestion for each row.
+- Only the minimum context leaves the browser: payee/description, date, signed amount and currency (capped at **150 rows per run**; narrow the filters, e.g. `category = uncategorised`, to process more). The user's category list is also sent so the model can only pick from it.
+- Suggestions are **never applied automatically** — each row shows a *suggest →* tag with a confirm/adjust dropdown; **Apply** saves one row, **Apply all** saves every changed row, **Discard** clears the list. Applying writes the chosen category straight to that transaction.
+- Uses the same provider/key as AI advice (`OPENAI_API_KEY`, optional `OPENAI_BASE_URL` / `OPENAI_MODEL`) via a dedicated `categorise` edge function; replies outside the allowed categories fall back to `uncategorised`.
+
+#### Setup (one-time, in the terminal)
+
+```bash
+supabase functions deploy categorise      # from this repo's root (supabase/functions/categorise)
+```
+
+Reuses the `OPENAI_API_KEY` / `OPENAI_BASE_URL` / `OPENAI_MODEL` secrets already set for `advice`.
 
 #### Setup (one-time, in the terminal)
 
@@ -124,7 +132,6 @@ supabase secrets set OPENAI_MODEL=…                # optional; default gpt-4o-
 - Each record carries its own currency (EUR / GBP / USD).
 - Per-currency totals are computed separately for detail, and a **single combined total in GBP** is shown by converting every currency with the latest ECB reference rate (display only — stored values are never rewritten).
 - A live reference rate is fetched for display only (never used to rewrite stored values).
-- Cross-currency **transfers** record the reference rate at the time of transfer so both legs stay traceable.
 - Proposed source: ECB-based Frankfurter API (`https://api.frankfurter.app/latest?from=GBP&to=EUR`), no API key, CORS-enabled, free. Fall back to a previously fetched rate when offline.
 
 ## Data model
@@ -134,7 +141,6 @@ supabase secrets set OPENAI_MODEL=…                # optional; default gpt-4o-
 | `accounts` | Bank accounts | name, institution, balance, country, currency, annual_interest_rate, rate_type, interest_payout_frequency (daily / monthly / yearly / none), verification_status |
 | `investments` | General investments / pensions | name, **provider** (platform or pension provider), current_value, currency, market, **div_yield** (%, informational — e.g. 4.5), **purchase_value** (cost basis, optional), **purchase_date** (optional), account_type (`investment` / `pension`), verification_status |
 | `recurring` | Planned cash movement | name, kind (`direct_debit` / `standing_order` / `planned_payment` / `salary`), amount, currency, account_id, active — every entry is **monthly** (day_of_month internal anchor, defaults to 1; no day/date entry in the UI) |
-| `transfers` | Internal transfers between own accounts | from_account_id, to_account_id, amount, currency, fx_rate (optional, when currencies differ), transferred_on, notes |
 | `valuations` | Value history for accounts & investments | entity_type (`account` / `investment`), entity_id, value, recorded_on (defaults to today), created_at |
 | `transactions` | Imported statement history | account_id, name (payee), amount, currency, transaction_type (income / expense), category, occurred_on, is_imported |
 | `hw_categories` | User-managed category list + classification keywords | name (unique per user), keywords (comma-separated auto-classification rules, longer matches win) |
@@ -145,8 +151,8 @@ Notes:
 - `verification_status`: `draft` → `verified` (user review flow), `archived` hidden from lists.
 - Pensions use the `investments` table with `account_type = 'pension'` and a `provider`, surfaced as a separate UI section; general investments are grouped by `provider` (the platform, e.g. Freetrade).
 - Recurring **interest credits** are derived from account settings for projections — they are not stored as separate rows, and any actual payout is reconcilable via the linked account.
-- `balance` / `current_value` is the **latest** value; every manual value update appends a `valuations` row with the as-of date (default = today). Transfers adjust balances directly and are not recorded as valuations.
-- **Known drift to repair** (run `supabase/migration-repair.sql` in the Supabase SQL Editor): `accounts` is missing `country` and `interest_payout_frequency`; `investments` is missing `div_yield`; `recurring`, `transfers` and `valuations` tables were never created; `transactions` is missing `account_id` (needed for statement import).
+- `balance` / `current_value` is the **latest** value; every manual value update appends a `valuations` row with the as-of date (default = today).
+- **Known drift to repair** (run `supabase/migration-repair.sql` in the Supabase SQL Editor): `accounts` is missing `country` and `interest_payout_frequency`; `investments` is missing `div_yield`; `recurring` and `valuations` tables were never created; `transactions` is missing `account_id` (needed for statement import).
 - **Investment performance** (run `supabase/investment-performance.sql` after `migration-repair.sql`): adds optional `purchase_value` and `purchase_date` to `investments` to power per-investment gains and the all-time return on Overview. The app degrades gracefully if this migration has not been run (purchase fields are hidden).
 - **Category management** (run `supabase/categories.sql`): creates `hw_categories` so the live category list and import keywords are editable in Manage → Categories. The app degrades gracefully if not run (built-in defaults + regex rules stay in use, and the Categories panel shows how to enable it).
 
