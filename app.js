@@ -1150,7 +1150,6 @@ let histCategory = 'all';
 let histDupOnly = false;
 let histSel = new Set();
 let histBulkCat = '';
-let histBulkAcc = '';
 
 const normPayee = s => String(s || '').toLowerCase().trim().replace(/\s+/g, ' ').replace(/[.,'";:-]+$/g, '').trim();
 
@@ -1636,7 +1635,6 @@ function renderStatementHistory() {
   if (catSel.value !== histCategory) { histCategory = 'all'; catSel.value = 'all'; }
 
   if ($('hBulkCat')) histBulkCat = $('hBulkCat').value;
-  if ($('hBulkAcc')) histBulkAcc = $('hBulkAcc').value;
   const arrow = k => (histSort.key === k ? (histSort.dir > 0 ? ' ▲' : ' ▼') : '');
   const sortBtn = (k, label) => `<button class="sort-btn" data-sort="${k}" type="button">${label}${arrow(k)}</button>`;
   $('histHead').innerHTML = `<tr>
@@ -1664,13 +1662,11 @@ function renderStatementHistory() {
   if (selN > 0) {
     $('histToolbar').innerHTML = `<span class="imp-hint"><b>${selN}</b> selected</span>
       <select class="cat-select" id="hBulkCat" aria-label="Category for selected rows">${categoryOptions(histBulkCat)}</select>
-      <select class="cat-select" id="hBulkAcc" aria-label="Account for selected rows">${(DB.accounts || []).map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}</select>
       <button class="save-button" data-bulk-apply type="button">Apply</button>
-      <button class="ghost-button" data-move type="button">Move to</button>
       <button class="ghost-button danger" data-del type="button">Delete</button>
       <button class="ghost-button" data-bulk-clear type="button">Clear selection</button>`;
   }
-  $('histCount').textContent = `Showing ${rows.length} of ${all.length} imported transaction${all.length === 1 ? '' : 's'}. Click a column header to sort or pick rows to bulk-update their category, move to another account, or delete them.`;
+  $('histCount').textContent = `Showing ${rows.length} of ${all.length} imported transaction${all.length === 1 ? '' : 's'}. Click a column header to sort or pick rows to bulk-update their category or delete them.`;
   $('histWrap').scrollTop = pos;
 }
 
@@ -1692,20 +1688,6 @@ async function applyBulkCategory() {
   const { error } = await supabase.from('transactions').update({ category: cat }).in('id', ids);
   if (error) return toast('Bulk update failed: ' + error.message);
   toast(`Updated ${ids.length} transaction${ids.length === 1 ? '' : 's'} to ${cat}.`);
-  histSel.clear();
-  await refresh();
-  renderStatementHistory();
-}
-
-async function applyBulkMove() {
-  const accId = $('hBulkAcc') ? $('hBulkAcc').value : '';
-  const ids = [...histSel];
-  if (!ids.length) return;
-  if (!accId) return toast('Pick an account first.');
-  const acc = (DB.accounts || []).find(a => a.id === accId);
-  const { error } = await supabase.from('transactions').update({ account_id: accId }).in('id', ids);
-  if (error) return toast('Move failed: ' + error.message);
-  toast(`Moved ${ids.length} transaction${ids.length === 1 ? '' : 's'} to ${acc ? acc.name : 'the selected account'}.`);
   histSel.clear();
   await refresh();
   renderStatementHistory();
@@ -1899,8 +1881,6 @@ $('stmtHistoryPanel').addEventListener('click', e => {
   } else if (e.target.matches('[data-bulk-clear]')) {
     histSel.clear();
     renderStatementHistory();
-  } else if (e.target.matches('[data-move]')) {
-    applyBulkMove();
   } else if (e.target.matches('[data-del]')) {
     applyBulkDelete();
   }
