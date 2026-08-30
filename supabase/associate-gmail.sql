@@ -52,7 +52,6 @@ begin
   update public.accounts      set user_id = target where user_id = source;
   update public.investments   set user_id = target where user_id = source;
   update public.recurring     set user_id = target where user_id = source;
-  update public.transfers     set user_id = target where user_id = source;
   update public.valuations    set user_id = target where user_id = source;
   update public.transactions  set user_id = target where user_id = source;
 

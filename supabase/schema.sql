@@ -81,23 +81,6 @@ create table if not exists public.recurring (
 );
 
 -- ---------------------------------------------------------------------------
--- transfers: internal movement between the user's own accounts
--- ---------------------------------------------------------------------------
-create table if not exists public.transfers (
-  id uuid primary key default gen_random_uuid(),
-  user_id uuid not null references auth.users(id) on delete cascade,
-  from_account_id uuid not null references public.accounts(id) on delete restrict,
-  to_account_id uuid not null references public.accounts(id) on delete restrict,
-  amount numeric(14,2) not null check (amount >= 0),
-  currency char(3) not null default 'EUR' check (currency in ('EUR','GBP','USD')),
-  fx_rate numeric(12,6),
-  transferred_on date not null default current_date,
-  notes text,
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
-);
-
--- ---------------------------------------------------------------------------
 -- valuations: value history for accounts and investments
 -- ---------------------------------------------------------------------------
 create table if not exists public.valuations (
@@ -154,7 +137,6 @@ create table if not exists public.hw_categories (
 alter table public.accounts enable row level security;
 alter table public.investments enable row level security;
 alter table public.recurring enable row level security;
-alter table public.transfers enable row level security;
 alter table public.transactions enable row level security;
 alter table public.valuations enable row level security;
 alter table public.hw_categories enable row level security;
@@ -165,8 +147,6 @@ drop policy if exists "owner manages investments" on public.investments;
 create policy "owner manages investments" on public.investments for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 drop policy if exists "owner manages recurring" on public.recurring;
 create policy "owner manages recurring" on public.recurring for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
-drop policy if exists "owner manages transfers" on public.transfers;
-create policy "owner manages transfers" on public.transfers for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 drop policy if exists "owner manages transactions" on public.transactions;
 create policy "owner manages transactions" on public.transactions for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 drop policy if exists "owner manages valuations" on public.valuations;
@@ -180,7 +160,6 @@ create policy "owner manages categories" on public.hw_categories for all using (
 create index if not exists accounts_user_idx on public.accounts(user_id);
 create index if not exists investments_user_idx on public.investments(user_id);
 create index if not exists recurring_user_idx on public.recurring(user_id);
-create index if not exists transfers_user_idx on public.transfers(user_id);
 create index if not exists transactions_user_date_idx on public.transactions(user_id, occurred_on desc);
 create index if not exists transactions_account_idx on public.transactions(account_id, occurred_on desc);
 create index if not exists valuations_entity_idx on public.valuations(entity_type, entity_id, recorded_on desc);
