@@ -1,42 +1,229 @@
-# Happy Wallet
+# HappyWallet
 
-Happy Wallet is a responsive private-finance web app with Firebase authentication (email/password) and a Firestore database protected by per-user security rules. It is a Progressive Web App, so it can be installed from a browser on mobile after deployment. Everything is hosted for free: static files + serverless endpoints on Cloudflare Pages, data + auth on Firebase's free (Spark) plan.
+> A personal finance app exploring how AI can turn raw financial data into useful, explainable guidance — without giving an LLM direct control of the data.
 
-## Connect secure persistence (Firebase, free tier)
+HappyWallet is a responsive private-finance web application for bringing bank accounts, investments, pensions, recurring cash movement and imported transactions into one place.
 
-1. Create a Firebase project and enable **Email/Password** in **Authentication → Sign-in method**.
-2. Create a **Cloud Firestore** database in Production mode (`(default)` location).
-3. Paste the contents of [firestore.rules](./firestore.rules) under **Firestore → Rules** so every document is only readable/writable by its owner.
-4. Add your deployed pages.dev (or custom) URL under **Authentication → Settings → Authorized domains** so password-reset links work.
-5. Copy the Firebase web-app config from **Project settings → Your apps → Web** into `FIREBASE_CONFIG` in [config.js](./config.js) (the public/apiKey value is safe to expose).
+The interesting part of the project is not just the UI. It is the engineering boundary between **deterministic financial logic, secure user data and AI-assisted analysis**.
 
-## Hosting & AI endpoints (Cloudflare Pages, free tier)
+## Why I built it
 
-Deploy from the GitHub repo: **Cloudflare → Workers & Pages → Create → Pages → Connect to Git** (repo root, no build command, output directory `/`). Pushes to `main` auto-deploy, and [wrangler.toml](./wrangler.toml) enables the Node.js compatibility the functions need. The static files are served free & unlimited; [\_routes.json](./_routes.json) makes sure only `/api/*` counts as a function call (Workers free plan: 100k requests/day).
+I wanted a personal finance system that could answer questions like:
 
-The AI features run as Pages Functions at `/api/advice` and `/api/categorise` (files in [functions/api/](./functions/api/)). They verify a Firebase ID token before touching the OpenAI key, so the key never reaches the browser.
+- Where does my money actually stand across currencies and account types?
+- What cash-flow pressure is coming?
+- Which transactions need attention?
+- What patterns should I investigate?
+- How can an AI assistant help me understand the picture without inventing numbers or making changes on my behalf?
 
-Environment variables to set (Pages project → Settings → Environment variables):
+That led to a deliberately hybrid architecture:
 
-- `OPENAI_API_KEY` — required.
-- `OPENAI_BASE_URL` — optional, defaults to the OpenAI API.
-- `OPENAI_MODEL` — optional model override.
-- `FIREBASE_PROJECT_ID` — optional, defaults to `happywallet-30b4e`.
+**deterministic code for financial state + AI for interpretation and suggestions.**
 
-## Statement import
+---
 
-Upload statements from this computer: **Manage → an account → Statement**, choose the CSV file and press **Analyze statement**. Imported rows are stored and tagged with a category, feed the Overview analysis and the AI Advice view, and drive recurring/anomaly suggestions.
+## What it does
 
-**Statement CSV format**: headers `Date, Description, Amount`, one row per transaction, `Amount` signed — negative = debit, positive = credit. After an import, a **category review** list shows every row's auto-assigned category with a dropdown to correct it (changes save instantly and feed the AI advice). In **Statements → Past statements** you can also let the AI suggest categories for the filtered transactions and review/apply them one by one (same `OPENAI_API_KEY` secret as AI advice).
+### Financial overview
+- Net worth across GBP, EUR and USD
+- Combined GBP view using an external reference FX rate
+- Separate cash, investments and pensions
+- Verified vs draft data handling
+- Value history through a valuation log
 
-## Backup & restore
+### Cash-flow planning
+- Monthly salaries, direct debits, standing orders and planned payments
+- Three-month projections
+- Negative-balance warnings
+- Account interest modelling
 
-**More → Data backup** downloads every record as a portable JSON file. **More → Restore data** replaces all data on every device with the contents of a backed-up file (after confirmation). This guarantees a clean one-time migration path from the previous Supabase backend.
+### Statement analysis
+CSV statement import with:
+- automatic category classification
+- user-managed categories and keyword rules
+- recurring-payment detection
+- salary detection
+- anomaly detection
+- review-before-apply workflows
 
-## Data safety model
+### AI features
+**AI financial advice**
+- Builds a compact financial snapshot in the browser
+- Sends the snapshot and conversation to a protected server-side endpoint
+- The LLM can explain and prioritise issues, but cannot directly modify financial data
 
-- Every Firestore document carries the authenticated owner `userId`.
-- [firestore.rules](./firestore.rules) prohibit any other user from reading or writing a document.
-- New entries are saved as `draft` and excluded from totals until changed to `verified` through the review flow.
+**AI transaction categorisation**
+- Suggests categories for imported transactions
+- Suggestions are reviewed by the user
+- Nothing is applied automatically
 
-The dashboard deliberately starts with zero verified values after sign-in; shown values in the static layout are only visual placeholders before the secure data connection is configured.
+The guiding principle is simple:
+
+> **AI can suggest and explain; deterministic application code owns the data.**
+
+---
+
+## Architecture
+
+```
+Browser
+  │
+  ├── Financial state & calculations
+  ├── CSV parsing
+  ├── Recurring/anomaly detection
+  └── Compact AI snapshot generation
+          │
+          ▼
+Cloudflare Pages Functions
+  │
+  ├── Firebase ID-token verification
+  ├── AI advice endpoint
+  └── AI categorisation endpoint
+          │
+          ▼
+OpenAI-compatible LLM
+```
+
+### Current stack
+
+| Layer | Technology |
+|---|---|
+| Frontend | HTML / CSS / JavaScript PWA |
+| Authentication | Firebase Auth |
+| Data | Cloud Firestore |
+| Serverless API | Cloudflare Pages Functions |
+| AI | OpenAI-compatible API |
+| Hosting | Cloudflare Pages |
+| Data rules | Firestore Security Rules |
+| External data | ECB-reference FX via Frankfurter |
+
+---
+
+## Engineering decisions
+
+### 1. Keep financial calculations deterministic
+
+Statement parsing, recurring detection, anomaly detection, projections and categorisation rules run in application code.
+
+That makes financial state:
+- reproducible
+- inspectable
+- testable
+- independent of model behaviour
+
+The LLM is used where interpretation adds value, rather than where deterministic logic is safer.
+
+### 2. Keep secrets and privileged operations server-side
+
+The browser never receives the AI provider key.
+
+AI requests go through Cloudflare Pages Functions, where the Firebase ID token is verified before the request is passed to the configured LLM.
+
+### 3. Keep AI constrained by user data
+
+The advice endpoint builds a compact financial snapshot and instructs the model to work only from that snapshot and the conversation.
+
+The categorisation endpoint sends only the transaction context needed for classification and restricts the response to the user's existing categories.
+
+### 4. Require human review for AI suggestions
+
+AI-generated transaction categories are suggestions, not silent writes.
+
+The user can:
+- accept a suggestion
+- adjust it
+- discard it
+- apply changes one-by-one or in bulk
+
+This keeps the boundary between **AI assistance and financial authority** explicit.
+
+### 5. Make migration survivable
+
+HappyWallet has moved from a Supabase/Postgres design to Firebase/Firestore.
+
+A portable JSON backup/restore workflow provides a migration safety net rather than coupling the application to a single backend.
+
+---
+
+## Security model
+
+Every stored document carries a `userId`.
+
+Firestore rules enforce owner-only access:
+
+- reads require authentication and ownership
+- creates require the authenticated user's UID
+- updates must preserve ownership
+- deletes require ownership
+
+The AI endpoints independently verify the Firebase ID token before calling the model provider.
+
+That creates two useful boundaries:
+
+**data access control in Firestore**
+
+and
+
+**AI access control at the API boundary**
+
+---
+
+## Product thinking
+
+The project deliberately separates:
+
+**Facts → calculations → suggestions → decisions**
+
+For example:
+
+1. imported transactions are stored as data
+2. deterministic code detects patterns
+3. the AI can suggest or explain something
+4. the user decides whether to apply it
+
+That separation is one of the main design ideas behind the project.
+
+---
+
+## Current state
+
+HappyWallet is an actively evolving personal project rather than a polished commercial product.
+
+The codebase currently contains both current Firebase/Cloudflare implementation and some historical migration artefacts from the earlier Supabase architecture. The README and source are intentionally transparent about that transition.
+
+---
+
+## Running locally
+
+The application is configured as a static web application with Cloudflare Pages Functions for the AI endpoints.
+
+For the Firebase-backed build, configure:
+
+```
+FIREBASE_PROJECT_ID
+OPENAI_API_KEY
+OPENAI_BASE_URL   # optional
+OPENAI_MODEL      # optional
+```
+
+See the existing project files and requirements documentation for the full setup.
+
+---
+
+## What this project demonstrates
+
+For me, HappyWallet is an exploration of a broader engineering question:
+
+> **How do you introduce AI into a software system without handing the model responsibility that should remain deterministic, secure and human-controlled?**
+
+That question sits at the centre of how I think about AI engineering.
+
+---
+
+## More
+
+- [Requirements & product specification](./REQUIREMENTS.md)
+- [Firestore security rules](./firestore.rules)
+- [AI advice endpoint](./functions/api/advice.js)
+- [AI categorisation endpoint](./functions/api/categorise.js)
+
