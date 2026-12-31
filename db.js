@@ -63,11 +63,16 @@ export async function dbBulkDelete(table, ids) {
   }
 }
 
-// Writes everything or nothing. ops: [{ op: 'set' | 'update', table, id, data }], at most 500.
+// Writes everything or nothing. ops: [{ op: 'set' | 'update' | 'delete', table, id, data }], at most 500.
 export async function dbCommit(ops) {
   const u = uid();
   if (!u) throw new Error('You are signed out.');
   const b = writeBatch(fdb);
-  ops.forEach(({ op, table, id, data }) => op === 'set' ? b.set(doc(fdb, table, id), { ...data, userId: u }) : b.update(doc(fdb, table, id), data));
+  ops.forEach(({ op, table, id, data }) => {
+    const ref = doc(fdb, table, id);
+    if (op === 'set') b.set(ref, { ...data, userId: u });
+    else if (op === 'update') b.update(ref, data);
+    else b.delete(ref);
+  });
   await b.commit();
 }

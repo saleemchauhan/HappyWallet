@@ -23,7 +23,9 @@ export function remapBackup(dump, newId) {
     if (v.entity_id != null) v.entity_id = linked(v.entity_type === 'investment' ? ids.investments : ids.accounts, v.entity_id);
   });
   tables.snapshots.forEach(s => {
-    s.items = s.items.map(i => ({ ...i, entity_id: linked(i.kind === 'account' ? ids.accounts : ids.investments, i.entity_id) }));
+    ['items', 'skipped'].forEach(list => {
+      if (s[list]) s[list] = s[list].map(i => ({ ...i, entity_id: linked(i.kind === 'account' ? ids.accounts : ids.investments, i.entity_id) }));
+    });
   });
   return tables;
 }
@@ -37,6 +39,39 @@ export const toGbp = (amount, currency, rates) => currency === 'GBP' ? amount : 
 export const snapshotTotal = (snapshot, kind = null) => snapshot.items
   .filter(i => !kind || i.kind === kind)
   .reduce((sum, i) => sum + toGbp(i.value, i.currency, snapshot.rates), 0);
+
+// The last balance known for an account on `date`, from earlier snapshots and the value log. Null when there is none.
+// `snapshots` need only what was typed in; pass `before` to leave out anything logged on the date itself.
+export function lastKnown(id, date, snapshots, valuations, before = false) {
+  const found = [];
+  snapshots.forEach(s => {
+    const item = s.taken_on < date && s.items.find(i => i.entity_id === id && !i.carried);
+    if (item) found.push({ value: item.value, date: s.taken_on, at: s.updated_at || s.created_at || '', snapshot: 1 });
+  });
+  valuations.forEach(v => {
+    if (v.entity_id === id && (before ? v.recorded_on < date : v.recorded_on <= date)) found.push({ value: Number(v.value), date: v.recorded_on, at: v.created_at || '', snapshot: 0 });
+  });
+  const order = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+  found.sort((a, b) => order(a.date, b.date) || order(a.at, b.at) || a.snapshot - b.snapshot);
+  const last = found.at(-1);
+  return last ? { value: last.value, date: last.date } : null;
+}
+
+// Fills the accounts left blank in each snapshot with their last known balance (`carried`, with its own `as_of` date).
+// Worked out on reading, so adding or correcting an earlier snapshot updates the later ones.
+// Accounts with no balance yet go in `missing` and never count as 0.
+export function resolveSnapshots(snapshots, valuations) {
+  return snapshots.map(s => {
+    const items = [...s.items], missing = [];
+    (s.skipped || []).forEach(({ last, ...account }) => {
+      const known = lastKnown(account.entity_id, s.taken_on, snapshots, valuations) || last;
+      if (known) items.push({ ...account, value: known.value, as_of: known.date, carried: true });
+      else missing.push(account);
+    });
+    items.sort((a, b) => a.name.localeCompare(b.name));
+    return { ...s, items, missing };
+  });
+}
 
 // Adds `change` to each item (null when the account was not in the previous snapshot, or changed currency).
 export function compareSnapshots(snapshot, previous) {
@@ -68,9 +103,13 @@ export function snapshotDocument(snapshots, live = {}) {
   const latest = snapshots.at(-1), previous = snapshots.at(-2);
   const { items, removed } = compareSnapshots(latest, previous);
   const { rates } = latest;
+  const carried = items.filter(i => i.carried), missing = latest.missing || [];
+  const label = i => cell(i.provider ? `${i.name} (${i.provider})` : i.name);
   const out = [
     `# My finances on ${latest.taken_on}`,
     `Balances I recorded by hand. Dates are year-month-day. Totals are in GBP, converted at ${rates.date ? `the European Central Bank rates of ${rates.date}` : 'approximate rates'}: £1 = €${rates.eurPerGbp}, £1 = $${rates.usdPerGbp}. Older snapshots use the rates from their own day.`,
+    ...(carried.length ? [`I did not update every account this time. ${carried.length} of ${items.length} balances below are carried over from an earlier date, shown in the "Balance from" column.`] : []),
+    ...(missing.length ? [`No balance recorded yet, so not in any total (this does not mean they are empty): ${missing.map(label).join(', ')}.`] : []),
     '## Totals',
     table(['', 'Value in GBP'], [
       ['Net worth', money(snapshotTotal(latest), 'GBP')],
@@ -79,9 +118,9 @@ export function snapshotDocument(snapshots, live = {}) {
       ['Pensions', money(snapshotTotal(latest, 'pension'), 'GBP')]
     ]),
     '## Accounts',
-    table(['Name', 'Provider', 'Type', 'Interest rate', 'Value', 'Value in GBP', ...(previous ? [`Change since ${previous.taken_on}`] : [])],
-      items.map(i => [cell(i.name), cell(i.provider) || '-', KINDS[i.kind], i.interest_rate == null ? '-' : `${i.interest_rate}%`, money(i.value, i.currency), money(toGbp(i.value, i.currency, rates), 'GBP'),
-        ...(previous ? [i.change === null ? 'new' : change(i.change, i.currency)] : [])]))
+    table(['Name', 'Provider', 'Type', 'Interest rate', 'Balance from', 'Value', 'Value in GBP', ...(previous ? [`Change since ${previous.taken_on}`] : [])],
+      items.map(i => [cell(i.name), cell(i.provider) || '-', KINDS[i.kind], i.interest_rate == null ? '-' : `${i.interest_rate}%`, i.carried ? `${i.as_of || 'an earlier date'} (not updated)` : latest.taken_on, money(i.value, i.currency), money(toGbp(i.value, i.currency, rates), 'GBP'),
+        ...(previous ? [i.change === null ? 'new' : i.carried && !i.change ? 'not updated' : change(i.change, i.currency)] : [])]))
   ];
   if (removed.length) out.push(`In the previous snapshot but not in this one: ${removed.map(i => `${cell(i.name)} (${money(i.value, i.currency)})`).join(', ')}.`);
 
@@ -91,10 +130,11 @@ export function snapshotDocument(snapshots, live = {}) {
     // Latest details win, and accounts that have since gone are kept.
     const known = new Map();
     snapshots.forEach(s => s.items.forEach(i => known.set(i.entity_id, i)));
-    out.push('## Each account over time', table(['Date', ...[...known.values()].map(i => cell(i.provider ? `${i.name} (${i.provider})` : i.name))],
+    if (snapshots.some(s => s.items.some(i => i.carried))) out.push('In the next table, * marks a balance that was not updated on that date and is carried over from earlier.');
+    out.push('## Each account over time', table(['Date', ...[...known.values()].map(label)],
       snapshots.map(s => {
         const values = new Map(s.items.map(i => [i.entity_id, i]));
-        return [s.taken_on, ...[...known.keys()].map(id => values.has(id) ? money(values.get(id).value, values.get(id).currency) : '-')];
+        return [s.taken_on, ...[...known.keys()].map(id => values.has(id) ? money(values.get(id).value, values.get(id).currency) + (values.get(id).carried ? ' *' : '') : '-')];
       })));
   }
 

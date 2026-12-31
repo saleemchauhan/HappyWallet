@@ -1,6 +1,6 @@
 import { onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, sendPasswordResetEmail, confirmPasswordReset } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import { auth, dbList, dbInsert, dbUpdate, dbDelete, dbBulkDelete, dbNewId, dbBulkSet, dbCommit } from './db.js';
-import { remapBackup, BACKUP_TABLES, toGbp as convertToGbp, snapshotTotal, compareSnapshots, snapshotDocument } from './logic.js';
+import { remapBackup, BACKUP_TABLES, toGbp as convertToGbp, snapshotTotal, compareSnapshots, lastKnown, resolveSnapshots, snapshotDocument } from './logic.js';
 
 const $ = id => document.getElementById(id);
 const sym = c => ({ EUR: '€', GBP: '£', USD: '$' }[c] || c || '');
@@ -118,7 +118,7 @@ async function loadRate() {
 async function fetchAll() {
   [DB.accounts, DB.investments, DB.valuations] = await Promise.all(['accounts', 'investments', 'valuations'].map(dbList));
   try {
-    DB.snapshots = await dbList('snapshots');
+    DB.snapshots = resolveSnapshots(await dbList('snapshots'), DB.valuations);
     snapshotsLoaded = true;
   } catch (err) {
     snapshotsLoaded = false;
@@ -237,7 +237,7 @@ async function importBackup() {
 function latestValuation(type, id) {
   const list = DB.valuations
     .filter(v => v.entity_type === type && v.entity_id === id)
-    .sort((a, b) => a.recorded_on < b.recorded_on ? -1 : a.recorded_on > b.recorded_on ? 1 : a.created_at < b.created_at ? -1 : 1);
+    .sort((a, b) => a.recorded_on < b.recorded_on ? -1 : a.recorded_on > b.recorded_on ? 1 : (a.created_at || '') < (b.created_at || '') ? -1 : 1);
   return list[list.length - 1] || null;
 }
 
@@ -258,7 +258,7 @@ function gainHtml(inv) {
 
 async function recordValuation(type, entityId, value, recordedOn) {
   try {
-    await dbInsert('valuations', { entity_type: type, entity_id: entityId, value: Number(value), recorded_on: recordedOn });
+    await dbInsert('valuations', { entity_type: type, entity_id: entityId, value: Number(value), recorded_on: recordedOn, created_at: new Date().toISOString() });
   } catch (err) {
     toast(`Value recorded but log failed: ${err.message || err}`);
   }
@@ -277,6 +277,14 @@ let viewedDate = null; // the snapshot on screen; null means the latest
 function daysAgo(date) {
   const n = Math.round((startOfToday() - parseDate(date)) / 86400000);
   return n <= 0 ? 'Today' : n === 1 ? 'Yesterday' : `${n} days ago`;
+}
+
+// Says which part of a total was not updated on the day. Empty for a full snapshot.
+function partialNote(s) {
+  const carried = s.items.filter(i => i.carried).length, missing = s.missing.length;
+  if (!carried && !missing) return '';
+  const all = s.items.length + missing;
+  return `<div class="dash-partial">${s.items.length - carried} of ${all} accounts updated.${carried ? ` ${carried} use${carried === 1 ? 's its' : ' their'} last known balance.` : ''}${missing ? ` ${missing} ${missing === 1 ? 'has' : 'have'} no balance yet and ${missing === 1 ? 'is' : 'are'} not in the total.` : ''}</div>`;
 }
 
 function viewSnapshot(date) {
@@ -317,6 +325,7 @@ function renderOverview() {
   $('dashTotal').innerHTML = `<div class="net-label">Net worth on ${esc(niceDate(s.taken_on))}</div>
     <div class="net-value">${fmt(total, 'GBP', 0)}</div>
     <div class="dash-change">${prev ? `${changeHtml(total - before, 'GBP', 0)}${pct} since ${esc(niceDate(prev.taken_on))}` : 'Your first snapshot'}</div>
+    ${partialNote(s)}
     <div class="dash-kinds">${Object.keys(KIND_LABELS).filter(k => s.items.some(i => i.kind === k)).map(k => `<div><span>${KIND_LABELS[k]}</span><b>${fmt(snapshotTotal(s, k), 'GBP', 0)}</b><small>${prev ? changeHtml(snapshotTotal(s, k) - snapshotTotal(prev, k), 'GBP', 0) : ''}</small></div>`).join('')}</div>
     <div class="net-conv">In £ at ${s.rates.date ? `European Central Bank rates from ${esc(niceDate(s.rates.date))}` : 'approximate rates'}: £1 = €${Number(s.rates.eurPerGbp).toFixed(3)}, $${Number(s.rates.usdPerGbp).toFixed(3)}</div>`;
 
@@ -328,12 +337,12 @@ function renderOverview() {
   const old = new Map((prev ? prev.items : []).map(i => [i.entity_id, i]));
   $('dashAccounts').innerHTML = `<table class="dash-table"><thead><tr><th>Account</th>${prev ? `<th class="num was">${esc(niceDate(prev.taken_on))}</th>` : ''}<th class="num now">${esc(niceDate(s.taken_on))}</th>${prev ? '<th class="num">Change</th>' : ''}</tr></thead>` +
     Object.keys(KIND_LABELS).map(k => {
-      const rows = items.filter(i => i.kind === k);
-      if (!rows.length) return '';
+      const rows = items.filter(i => i.kind === k), missing = s.missing.filter(i => i.kind === k);
+      if (!rows.length && !missing.length) return '';
       return `<tbody><tr class="kind"><th colspan="${prev ? 4 : 2}">${KIND_LABELS[k]}</th></tr>${rows.map(i => {
         const was = old.get(i.entity_id);
-        return `<tr><td><strong>${esc(i.name)}</strong><small>${esc(i.provider || '')}</small></td>${prev ? `<td class="num was">${was ? fmt(was.value, was.currency, 2) : '–'}</td>` : ''}<td class="num now">${fmt(i.value, i.currency, 2)}</td>${prev ? `<td class="num">${i.change === null ? '<span class="snap-same">new</span>' : changeHtml(i.change, i.currency)}</td>` : ''}</tr>`;
-      }).join('')}</tbody>`;
+        return `<tr><td><strong>${esc(i.name)}</strong><small>${esc(i.provider || '')}</small></td>${prev ? `<td class="num was">${was ? fmt(was.value, was.currency, 2) : '–'}</td>` : ''}<td class="num now${i.carried ? ' carried' : ''}">${fmt(i.value, i.currency, 2)}${i.carried ? `<small>from ${i.as_of ? esc(niceDate(i.as_of)) : 'earlier'}</small>` : ''}</td>${prev ? `<td class="num">${i.carried && !i.change ? '<span class="snap-same">not updated</span>' : i.change === null ? '<span class="snap-same">new</span>' : changeHtml(i.change, i.currency)}</td>` : ''}</tr>`;
+      }).join('')}${missing.map(i => `<tr><td><strong>${esc(i.name)}</strong><small>${esc(i.provider || '')}</small></td>${prev ? '<td class="num was">–</td>' : ''}<td class="num now carried" colspan="${prev ? 2 : 1}">No balance yet</td></tr>`).join('')}</tbody>`;
     }).join('') + '</table>' +
     (removed.length ? `<p class="snap-removed">In the ${esc(niceDate(prev.taken_on))} snapshot but not this one: ${removed.map(i => `${esc(i.name)} (${fmt(i.value, i.currency, 2)})`).join(', ')}</p>` : '');
   $('dashEdit').onclick = () => openSnapshotForm(s.taken_on);
@@ -354,7 +363,7 @@ function renderNotices(latest, isLatest) {
     box.append(el);
   };
   const recorded = new Map(latest.items.map(i => [i.entity_id, i.value]));
-  const moved = snapshotRows().filter(r => recorded.get(r.row.id) !== Number(r.row[r.field])).length;
+  const moved = snapshotRows().filter(r => r.row[r.field] != null && recorded.get(r.row.id) !== Number(r.row[r.field])).length;
   if (moved) add(`${moved} account${moved === 1 ? ' has' : 's have'} been added or changed since this snapshot.`, 'New snapshot →', () => openSnapshotForm());
 }
 
@@ -410,24 +419,26 @@ function snapshotRows() {
   ];
 }
 
-// The rows of the form for one date, each with the value it starts from.
+// The rows of the form for one date: what is already saved for it, and the last balance known before it.
 function snapshotFormRows(date) {
   const existing = DB.snapshots.find(s => s.taken_on === date);
-  const before = DB.snapshots.filter(s => s.taken_on < date).at(-1);
   const isNewest = !DB.snapshots.some(s => s.taken_on > date);
-  const inSnapshot = (s, id) => s && s.items.find(i => i.entity_id === id);
+  const typed = (existing ? existing.items : []).filter(i => !i.carried);
   const live = snapshotRows();
   const ids = new Set(live.map(r => r.row.id));
   // Accounts deleted since then stay in the snapshot when it is edited.
-  const gone = (existing ? existing.items : []).filter(i => !ids.has(i.entity_id))
+  const gone = (existing ? [...existing.items, ...existing.missing] : []).filter(i => !ids.has(i.entity_id))
     .map(i => ({ row: { id: i.entity_id, name: i.name, currency: i.currency }, table: null, kind: i.kind, provider: i.provider }));
   const order = Object.keys(KIND_LABELS);
   const rows = [...live, ...gone].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind)).map(r => {
-    const saved = inSnapshot(existing, r.row.id), last = inSnapshot(before, r.row.id);
-    const useLive = r.table && (date === todayISO() || (isNewest && !existing));
-    return { ...r, saved, last, start: useLive ? r.row[r.field] ?? undefined : existing ? saved?.value : last?.value };
+    const saved = typed.find(i => i.entity_id === r.row.id);
+    const balance = r.table ? r.row[r.field] : null;
+    // Balances from before the value log existed have no date.
+    const last = lastKnown(r.row.id, date, DB.snapshots, DB.valuations, !!saved)
+      || (!saved && balance != null && date === todayISO() ? { value: Number(balance), date: null } : null);
+    return { ...r, saved, last };
   });
-  return { rows, existing, before, isNewest };
+  return { rows, existing, isNewest };
 }
 
 function openSnapshotForm(date = todayISO()) {
@@ -448,16 +459,15 @@ function renderSnapshotForm() {
   if (!valid) { $('snapHint').textContent = 'Choose today or an earlier date.'; return; }
   // Keep what has been typed so far when the date changes or the accounts are reloaded.
   const typed = new Map([...$('snapFields').querySelectorAll('input')].filter(i => i.value !== i.defaultValue).map(i => [i.dataset.id, i.value]));
-  const { rows, existing, before, isNewest } = snapshotFormRows(date);
-  const past = date < todayISO();
-  $('snapFields').innerHTML = rows.map(({ row, kind, provider, last, start }, i) => `${i && rows[i - 1].kind === kind ? '' : `<h3 class="snap-group">${KIND_LABELS[kind]}</h3>`}
-    <label class="snap-field"><span class="m-copy"><strong>${esc(row.name)}</strong><small>${esc([provider, last && `${fmt(last.value, last.currency, 2)} on ${niceDate(before.taken_on)}`].filter(Boolean).join(' · '))}</small></span>
-      <span class="snap-input"><span>${esc(sym(row.currency))}</span><input type="number" step="any"${past ? '' : ' required'} data-id="${esc(row.id)}" value="${esc(start)}" /></span></label>`).join('');
+  const { rows, existing, isNewest } = snapshotFormRows(date);
+  $('snapFields').innerHTML = rows.map(({ row, kind, provider, last, saved }, i) => `${i && rows[i - 1].kind === kind ? '' : `<h3 class="snap-group">${KIND_LABELS[kind]}</h3>`}
+    <label class="snap-field"><span class="m-copy"><strong>${esc(row.name)}</strong><small>${esc([provider, last ? `Last: ${fmt(last.value, row.currency, 2)}${last.date ? ` on ${niceDate(last.date)}` : ''}` : 'No balance yet'].filter(Boolean).join(' · '))}</small></span>
+      <span class="snap-input"><span>${esc(sym(row.currency))}</span><input type="number" step="any" data-id="${esc(row.id)}" value="${esc(saved?.value)}" /></span></label>`).join('');
   $('snapFields').querySelectorAll('input').forEach(i => { if (typed.has(i.dataset.id)) i.value = typed.get(i.dataset.id); });
   $('snapTitle').textContent = `${existing ? 'Edit' : 'New'} snapshot`;
   $('snapHint').textContent = [
-    existing ? `You already have a snapshot for ${longDate(date)}. Saving updates it.` : before || !past ? 'Change the balances that moved, then save.' : 'Enter what was in each account on this date.',
-    past ? 'Leave an account blank if you did not have it then.' : '',
+    existing ? `You already have a snapshot for ${longDate(date)}. Saving updates it.` : '',
+    'Fill in only the accounts you want to update. A blank one keeps its last balance. Enter 0 if an account is empty.',
     isNewest ? '' : 'This is an earlier date, so your current balances stay as they are.'
   ].filter(Boolean).join(' ');
   $('snapSave').textContent = `Save for ${niceDate(date)}`;
@@ -474,7 +484,9 @@ function renderSnapshotFormTotal() {
   if (!$('snapDate').value) return;
   const { rows, existing } = readSnapshotForm();
   const rates = existing && existing.taken_on !== todayISO() ? existing.rates : FX;
-  $('snapTotal').textContent = fmt(rows.reduce((s, r) => s + convertToGbp(r.value || 0, r.row.currency, rates), 0), 'GBP', 0);
+  const value = r => Number.isFinite(r.value) ? r.value : r.last ? r.last.value : 0;
+  $('snapTotal').textContent = fmt(rows.reduce((s, r) => s + convertToGbp(value(r), r.row.currency, rates), 0), 'GBP', 0);
+  $('snapCount').textContent = `${rows.filter(r => Number.isFinite(r.value)).length} of ${rows.length} filled in`;
 }
 
 // Past snapshots use the exchange rates of their own day.
@@ -498,7 +510,6 @@ async function saveSnapshot(event) {
   const date = $('snapDate').value, today = todayISO();
   const { rows, existing, isNewest } = readSnapshotForm();
   if (rows.some(r => r.bad)) return toast('One of the balances is not a number.');
-  if (date === today && rows.some(r => !Number.isFinite(r.value))) return toast('Enter a value for every account. Use 0 if it is empty.');
   const filled = rows.filter(r => Number.isFinite(r.value));
   if (!filled.length) return toast('Enter at least one balance.');
   btn.disabled = true;
@@ -507,9 +518,11 @@ async function saveSnapshot(event) {
     const ops = [{ op: 'set', table: 'snapshots', id: existing ? existing.id : dbNewId('snapshots'), data: {
       taken_on: date,
       created_at: existing?.created_at || now,
+      updated_at: now,
       rates: await ratesFor(date, existing),
       items: filled.map(({ row, kind, provider, saved, value }) => saved && date !== today ? { ...saved, value }
-        : { entity_id: row.id, kind, name: row.name, provider: provider || null, currency: row.currency, value, interest_rate: row.annual_interest_rate ?? null })
+        : { entity_id: row.id, kind, name: row.name, provider: provider || null, currency: row.currency, value, interest_rate: row.annual_interest_rate ?? null }),
+      skipped: rows.filter(r => !Number.isFinite(r.value)).map(({ row, kind, provider, last }) => ({ entity_id: row.id, kind, name: row.name, provider: provider || null, currency: row.currency, interest_rate: row.annual_interest_rate ?? null, last: last && !last.date ? last : null }))
     } }];
     // The newest snapshot also becomes the current balances, in the same write, unless a balance was edited after that date.
     if (isNewest) filled.filter(r => r.table).forEach(({ row, table, field, value }) => {
@@ -518,6 +531,11 @@ async function saveSnapshot(event) {
       const changed = row[field] == null || Number(row[field]) !== value;
       if (changed || row.verification_status !== 'verified') ops.push({ op: 'update', table, id: row.id, data: { [field]: value, verification_status: 'verified' } });
       if (changed) ops.push({ op: 'set', table: 'valuations', id: dbNewId('valuations'), data: { entity_type: type, entity_id: row.id, value, recorded_on: date, created_at: now } });
+    });
+    // Blanking a balance saved earlier for this date takes it back out of the current balances and the value log too.
+    if (isNewest) rows.filter(r => r.table && r.saved && !Number.isFinite(r.value)).forEach(({ row, table, field, saved, last }) => {
+      DB.valuations.filter(v => v.entity_id === row.id && v.recorded_on === date && Number(v.value) === saved.value).forEach(v => ops.push({ op: 'delete', table: 'valuations', id: v.id }));
+      if (row[field] === saved.value) ops.push({ op: 'update', table, id: row.id, data: { [field]: last ? last.value : null } });
     });
     await dbCommit(ops);
   } catch (err) {
@@ -589,7 +607,7 @@ function renderManageAccounts() {
     const lv = latestValuation('account', a.id);
     small.textContent = [a.institution, a.country, a.currency, a.annual_interest_rate != null ? `${Number(a.annual_interest_rate).toFixed(2)}%` : null, lv ? `updated ${lv.recorded_on}` : null].filter(Boolean).join(' · ');
     copy.append(strong, small);
-    const bal = document.createElement('span'); bal.className = 'm-balance'; bal.textContent = fmt(a.balance, a.currency);
+    const bal = document.createElement('span'); bal.className = 'm-balance'; bal.textContent = a.balance == null ? 'No balance yet' : fmt(a.balance, a.currency);
     const actions = document.createElement('div'); actions.className = 'm-actions';
     const ed = document.createElement('button'); ed.textContent = 'Edit'; ed.onclick = () => openAccountModal(a);
     actions.append(ed);
@@ -620,7 +638,7 @@ function renderManageGrouped(containerId, rows) {
       const lv = latestValuation('investment', i.id);
       small.textContent = [i.market || '—', i.currency, i.div_yield != null ? `yield ${Number(i.div_yield).toFixed(2)}%` : null, lv ? `updated ${lv.recorded_on}` : null].filter(Boolean).join(' · ');
       copy.append(strong, small);
-      const bal = document.createElement('span'); bal.className = 'm-balance'; bal.innerHTML = `${fmt(i.current_value, i.currency)}${gainHtml(i)}`;
+      const bal = document.createElement('span'); bal.className = 'm-balance'; bal.innerHTML = i.current_value == null ? 'No balance yet' : `${fmt(i.current_value, i.currency)}${gainHtml(i)}`;
       const actions = document.createElement('div'); actions.className = 'm-actions';
       const ed = document.createElement('button'); ed.textContent = 'Edit'; ed.onclick = () => openInvestmentModal(i);
       actions.append(ed);
