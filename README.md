@@ -23,6 +23,7 @@ HappyWallet is a responsive web app (PWA) for bank accounts, investments and pen
 - Net worth in GBP using European Central Bank reference rates, stored with each snapshot so past totals never move
 - Three-month cash flow projection from salary, direct debits and other scheduled payments you enter
 - Backup and restore as a JSON file
+- Start fresh: after a backup, clear all history and balances but keep the list of accounts
 
 ## Stack
 
