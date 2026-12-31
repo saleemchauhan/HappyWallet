@@ -26,10 +26,8 @@
         <a class="brand" href="#"><span class="brand-mark">H</span><span>Happy Wallet</span></a>
         <nav class="nav-links">
           <a class="active" href="#" data-view="overview"><span>⌂</span> Overview</a>
-          <a href="#" data-view="spending"><span>◈</span> Spending</a>
           <a href="#" data-view="cashflow"><span>◔</span> Cash flow</a>
-          <a href="#" data-view="manage"><span>◉</span> Manage</a>
-          <a href="#" data-view="more"><span>⋯</span> More</a>
+          <a href="#" data-view="manage"><span>◉</span> Accounts</a>
         </nav>
         <div class="sidebar-bottom">
           <button class="text-button" id="signOut" type="button">Sign out</button>
@@ -40,39 +38,57 @@
       <main>
         <header class="topbar">
           <div class="date-picker"><span id="viewTitle">Overview</span></div>
-          <div class="top-actions"><button class="add-button" id="btnAddRecurringTop">＋ Add payment</button></div>
+          <div class="top-actions"><button class="add-button" data-new-snapshot type="button">＋ New snapshot</button></div>
         </header>
 
         <section class="page-content" id="view-overview">
-          <div class="eyebrow">YOUR FINANCIAL PICTURE</div>
-          <div class="title-row"><div><h1>Where your money stands</h1><p class="subtitle">Balances are stored privately and shown in their own currency.</p></div><span class="privacy-pill">● Private & encrypted</span></div>
-
-          <div class="fx-strip" id="fxStrip"></div>
-
-          <div class="net-worth-total" id="netWorthTotal" hidden aria-live="polite"></div>
-
-          <div class="currency-grid" id="currencyGrid" aria-live="polite"></div>
-
-          <div class="attention-card" id="attentionCard" hidden>
-            <div class="attention-icon">!</div>
-            <div><strong>Items need review</strong><p id="attentionText"></p></div>
-            <button id="btnReview">Manage items →</button>
+          <div class="dash-empty panel" id="dashEmpty" hidden>
+            <h1>Take your first snapshot</h1>
+            <p id="dashEmptyText"></p>
+            <button class="add-button" data-new-snapshot type="button">＋ New snapshot</button>
           </div>
 
-          <div class="summary-panel" id="cashflowStrip" aria-live="polite"></div>
+          <div id="dash" hidden>
+            <div class="dash-head">
+              <div aria-live="polite"><div class="eyebrow">SNAPSHOT</div><h1 id="dashDate"></h1><p id="dashWhen"></p></div>
+              <button class="ghost-button" id="dashLatest" type="button" hidden>Back to latest</button>
+            </div>
+            <nav class="date-strip" id="dateStrip" aria-label="Snapshot dates"></nav>
 
-          <div class="content-grid">
-            <article class="panel cash-panel">
-              <div class="panel-header"><div><h2>Bank accounts</h2><p>Only verified accounts count toward totals.</p></div></div>
-              <div class="source-note" id="fxNote"></div>
-              <div id="accountsList" aria-live="polite"></div>
+            <div class="net-worth-total" id="dashTotal"></div>
+            <div id="dashNotices"></div>
+
+            <article class="panel dash-panel" id="chartPanel">
+              <div class="panel-header"><div><h2>Net worth over time</h2><p>Tap a point to see that date.</p></div></div>
+              <div class="dash-chart" id="dashChart"></div>
             </article>
 
-            <article class="panel">
-              <div class="panel-header"><div><h2>Invested</h2><p>Investments and pensions, grouped by provider.</p></div></div>
-              <div id="providersList" aria-live="polite"></div>
+            <article class="panel dash-panel">
+              <div class="panel-header"><div><h2>Accounts on this date</h2></div></div>
+              <div id="dashAccounts"></div>
+              <div class="snap-actions"><button class="ghost-button" id="dashEdit" type="button">Edit this snapshot</button><button class="ghost-button danger" id="dashDelete" type="button">Delete</button></div>
+            </article>
+
+            <article class="panel dash-panel">
+              <div class="panel-header"><div><h2>All snapshots</h2></div></div>
+              <div id="dashHistory"></div>
+            </article>
+
+            <article class="panel dash-panel">
+              <div class="panel-header"><div><h2>Ask an AI for advice</h2><p>Attach the file to ChatGPT, Claude, Gemini or any other AI, or copy the text and paste it in. It has every snapshot, with your account names, providers, interest rates and balances. Any account numbers in names are taken out.</p></div></div>
+              <div class="snap-actions"><button class="save-button" data-download-snapshot type="button">Download snapshots</button><button class="ghost-button" id="btnCopySnapshot" type="button">Copy text</button></div>
             </article>
           </div>
+        </section>
+
+        <section class="page-content" id="view-snapshot" hidden>
+          <form class="panel dash-panel" id="snapForm">
+            <div class="eyebrow" id="snapTitle">New snapshot</div>
+            <label class="snap-date"><span>Balances on</span><input id="snapDate" type="date" required /></label>
+            <p class="snap-hint" id="snapHint"></p>
+            <div id="snapFields"></div>
+            <div class="snap-foot"><span>Total in £ <b id="snapTotal"></b></span><div class="snap-actions"><button class="ghost-button" id="snapCancel" type="button">Cancel</button><button class="save-button" id="snapSave" type="submit">Save</button></div></div>
+          </form>
         </section>
 
         <section class="page-content" id="view-cashflow" hidden>
@@ -93,14 +109,14 @@
         </section>
 
         <section class="page-content" id="view-manage" hidden>
-          <div class="eyebrow">DATA MANAGEMENT</div>
-          <div class="title-row"><div><h1>Manage your data</h1><p>Edit, verify or delete records. Drafts are excluded from totals until verified.</p></div></div>
+          <div class="eyebrow">ACCOUNTS</div>
+          <div class="title-row"><div><h1>Your accounts</h1><p>Add, edit or delete accounts. Use a snapshot to update all the balances at once.</p></div></div>
 
           <div class="manage-tabs">
             <button class="active" data-tab="accounts">Bank accounts</button>
             <button data-tab="investments">Investments</button>
             <button data-tab="pensions">Pensions</button>
-            <button data-tab="categories">Categories</button>
+            <button data-tab="backup">Backup</button>
           </div>
 
           <article class="panel tab-panel" id="tab-accounts">
@@ -118,152 +134,27 @@
             <div id="managePensions" aria-live="polite"></div>
           </article>
 
-          <article class="panel tab-panel" id="tab-categories" hidden>
-            <div class="panel-header"><div><h2>Transaction categories</h2><p>Auto-classify imported statements by keyword, then adjust any row after import. Renaming a category re-labels its transactions; deleting moves them to "uncategorised".</p></div><button class="add-button" id="btnAddCategory">＋ Add category</button></div>
-            <p class="imp-hint" id="categoriesHint" hidden></p>
-            <div id="manageCategories" aria-live="polite"></div>
-          </article>
-        </section>
-
-        <section class="page-content" id="view-advice" hidden>
-          <div class="eyebrow">AI FINANCIAL COACH</div>
-          <div class="title-row"><div><h1>Ask for advice</h1><p>A summary of your data is sent to your configured AI provider for analysis. No automated decisions are made.</p></div></div>
-
-          <div class="advice-intro" id="adviceIntro">
-            <div class="advice-icon">✦</div>
-            <h2>Get a read on your whole financial picture</h2>
-            <p>The assistant receives a snapshot of your accounts, investments, recurring payments, projected cash flow and spending categories — then gives you a prioritised, plain-English assessment you can ask follow-up questions about.</p>
-            <ul>
-              <li>Nothing is sent until you press the button below.</li>
-              <li>The conversation stays in this browser for this session.</li>
-              <li>Ballpark estimates and flags (like negative months) are included for context.</li>
-            </ul>
-            <button class="save-button" id="adviceAnalyse">✦ Analyse my finances</button>
-          </div>
-
-          <div class="chat-panel" id="adviceChat" hidden>
-            <div class="chat-bar"><span>AI financial coach</span><button class="chat-restart" id="adviceRestart" type="button">Start new analysis</button></div>
-            <div class="chat-list" id="adviceMessages" aria-live="polite"></div>
-            <div class="chat-busy" id="adviceBusy" hidden>Thinking…</div>
-            <div class="chat-input-row">
-              <input id="adviceInput" type="text" maxlength="500" placeholder="Ask a follow-up, e.g. how much emergency buffer should I keep?" aria-label="Ask a follow-up question" />
-              <button class="chat-send" id="adviceSend" type="button">Send</button>
+          <div id="tab-backup" hidden>
+            <div class="more-grid">
+              <button class="more-card" id="btnExportBackup" type="button">
+                <span class="more-icon">⇓</span>
+                <div><h3>Data backup</h3><p>Download everything as a file you can restore later. It includes the transactions you imported before.</p></div>
+              </button>
+              <button class="more-card" id="btnRestoreBackup" type="button">
+                <span class="more-icon">⇧</span>
+                <div><h3>Restore data</h3><p>Load a backup file. It replaces your current data on every device, after you confirm.</p></div>
+              </button>
             </div>
-            <p class="advice-note">The AI may get things wrong. Advice is informational, not financial, tax or legal advice.</p>
           </div>
         </section>
 
-        <!-- Spending view -->
-        <section class="page-content" id="view-spending" hidden>
-          <div class="eyebrow">SPENDING ANALYSIS</div>
-          <div class="title-row"><div><h1>Where your money goes</h1><p class="subtitle">Understand your spending patterns and identify opportunities to save.</p></div></div>
-
-          <div class="spending-period">
-            <button class="period-btn active" data-period="30">Last 30 days</button>
-            <button class="period-btn" data-period="90">Last 3 months</button>
-            <button class="period-btn" data-period="365">Last year</button>
-          </div>
-
-          <div class="spending-summary" id="spendingSummary" aria-live="polite"></div>
-
-          <article class="panel">
-            <div class="panel-header"><div><h2>Spending by category</h2><p>Breakdown of your outgoing transactions.</p></div></div>
-            <div id="categoryBreakdown" aria-live="polite"></div>
-          </article>
-
-          <article class="panel">
-            <div class="panel-header"><div><h2>Top expenses</h2><p>Your largest transactions this period.</p></div></div>
-            <div id="topExpenses" aria-live="polite"></div>
-          </article>
-
-          <article class="panel">
-            <div class="panel-header"><div><h2>Spending trends</h2><p>How your spending compares over time.</p></div></div>
-            <div id="spendingTrends" aria-live="polite"></div>
-          </article>
-        </section>
-
-        <!-- More menu view -->
-        <section class="page-content" id="view-more" hidden>
-          <div class="eyebrow">MORE</div>
-          <div class="title-row"><div><h1>Additional features</h1><p class="subtitle">Statements, advice, and settings.</p></div></div>
-
-          <div class="more-grid">
-            <button class="more-card" data-more-nav="statements">
-              <span class="more-icon">▩</span>
-              <div><h3>Statements</h3><p>Import CSV bank statements and review transaction history.</p></div>
-            </button>
-            <button class="more-card" data-more-nav="advice">
-              <span class="more-icon">✦</span>
-              <div><h3>AI Advice</h3><p>Get personalized financial insights and recommendations.</p></div>
-            </button>
-            <button class="more-card" id="btnExportBackup" type="button">
-              <span class="more-icon">⇓</span>
-              <div><h3>Data backup</h3><p>Download all your data as a portable JSON file — safe to keep or to restore in the future.</p></div>
-            </button>
-            <button class="more-card" id="btnRestoreBackup" type="button">
-              <span class="more-icon">⇧</span>
-              <div><h3>Restore data</h3><p>Load a backup file and rebuild your data from it — replaces current data on every device after confirmation.</p></div>
-            </button>
-          </div>
-        </section>
-
-        <!-- Statement import page -->
-        <section class="page-content" id="view-statements" hidden>
-          <div class="eyebrow">STATEMENT IMPORT</div>
-          <div class="title-row">
-            <div><h1>Import a statement</h1><p class="subtitle">Upload your CSV bank statement, review the transactions and their categories, then save it.</p></div>
-            <button class="back-top" id="sBack" type="button">← Accounts</button>
-          </div>
-
-          <div class="stmt-tabs">
-            <button class="active" data-stmt-tab="import">Import new statement</button>
-            <button data-stmt-tab="history">Past statements</button>
-          </div>
-
-          <article class="panel tab-panel" id="stmtImportPanel">
-            <div id="stmtStage">
-              <div class="edit-grid">
-                <label>Account<select id="sAccountSel" aria-label="Account to import into"></select></label>
-            </div>
-              <p class="imp-hint" id="sNoAcc" hidden>Create a bank account first under Manage → Bank accounts, then pick it above.</p>
-              <label class="upload-zone" for="sFile" id="sZone">
-                <span class="upload-ico">⇪</span>
-                <span class="upload-main" id="sFileMain">Choose a CSV statement file</span>
-                <span class="upload-sub" id="sFileMeta">or drag &amp; drop it here — CSV with headers: Date, Description, Amount</span>
-                <input id="sFile" type="file" accept=".csv,text/csv" />
-              </label>
-            </div>
-            <div id="sPreview"></div>
-          </article>
-
-          <article class="panel tab-panel" id="stmtHistoryPanel" hidden>
-            <div class="hist-bar">
-              <input class="hist-search" id="hSearch" type="search" placeholder="Search all columns… (description, date, amount, category, account)" aria-label="Search statement transactions" />
-              <label class="dup-filter"><input type="checkbox" id="hDupOnly" /> Only duplicates</label>
-              <select class="hist-filter" id="hAccount" aria-label="Filter by account"><option value="all">All accounts</option></select>
-              <select class="hist-filter" id="hCategory" aria-label="Filter by category"><option value="all">All categories</option></select>
-              <button class="ghost-button" id="btnAISuggest" type="button">✦ AI suggest categories</button>
-            </div>
-            <div class="ai-cat-panel" id="aiCatPanel" hidden></div>
-            <div class="hist-toolbar" id="histToolbar" hidden></div>
-            <div class="preview-table-wrap hist-scroll" id="histWrap">
-              <table class="preview-table" id="histTable">
-                <thead id="histHead"></thead>
-                <tbody id="histBody"></tbody>
-              </table>
-            </div>
-            <p class="imp-hint" id="histCount"></p>
-          </article>
-        </section>
       </main>
     </div>
 
     <nav class="bottom-nav" aria-label="Mobile navigation">
       <a class="active" href="#" data-view="overview"><span>⌂</span><span>Overview</span></a>
-      <a href="#" data-view="spending"><span>◈</span><span>Spending</span></a>
       <a href="#" data-view="cashflow"><span>◔</span><span>Cash flow</span></a>
-      <a href="#" data-view="manage"><span>◉</span><span>Manage</span></a>
-      <a href="#" data-view="more"><span>⋯</span><span>More</span></a>
+      <a href="#" data-view="manage"><span>◉</span><span>Accounts</span></a>
     </nav>
 
     <!-- Account modal (add + edit) -->
@@ -277,7 +168,7 @@
           <label>Bank or provider<input id="aInstitution" type="text" maxlength="100" placeholder="e.g. ING" /></label>
           <label>Country<select id="aCountry"><option value="NL">Netherlands</option><option value="UK">United Kingdom</option><option value="Other">Other</option></select></label>
           <label>Currency<select id="aCurrency"><option value="EUR">EUR (€)</option><option value="GBP">GBP (£)</option><option value="USD">USD ($)</option></select></label>
-          <label>Balance<input id="aBalance" type="number" min="0" step="0.01" /></label>
+          <label>Balance<input id="aBalance" type="number" step="0.01" /></label>
           <label>Balance as of<input id="aValueDate" type="date" /></label>
           <label>Interest rate % (optional)<input id="aRate" type="number" min="0" max="100" step="0.01" /></label>
           <label>Interest paid<select id="aFreq"><option value="">None</option><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select></label>

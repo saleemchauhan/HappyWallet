@@ -1,76 +1,8 @@
 // Pure functions with no browser or Firebase dependencies, so they can be tested with `node --test`.
 
-/* ------------------------------------------------------------ amounts */
-
-// Which character is the decimal separator in one unsigned amount?
-// Returns '.', ',', '' (no separator) or null when it cannot be known ("1.234").
-function decimalSeparator(s) {
-  const dot = s.lastIndexOf('.'), comma = s.lastIndexOf(',');
-  if (dot < 0 && comma < 0) return '';
-  if (dot >= 0 && comma >= 0) return dot > comma ? '.' : ',';
-  const sep = dot >= 0 ? '.' : ',';
-  const other = sep === '.' ? ',' : '.';
-  const parts = s.split(sep);
-  if (parts.length > 2) return other; // repeated, so it separates thousands
-  if (parts[1].length !== 3 || !/^[1-9]\d{0,2}$/.test(parts[0])) return sep;
-  return null;
-}
-
-const bareAmount = v => String(v ?? '').replace(/[^0-9.,+\-]/g, '').replace(/^[+-]/, '');
-
-// The decimal separator a whole column uses, or null when nothing in it settles the question.
-export function detectDecimal(values) {
-  let dot = 0, comma = 0;
-  values.forEach(v => {
-    const d = decimalSeparator(bareAmount(v));
-    if (d === '.') dot++;
-    else if (d === ',') comma++;
-  });
-  return dot > comma ? '.' : comma > dot ? ',' : null;
-}
-
-// `decimal` (from detectDecimal) only settles ambiguous values such as "1.234";
-// without it they are read as thousands, because bank amounts rarely have three decimals.
-export function toNumber(v, decimal = null) {
-  if (v == null) return NaN;
-  const raw = String(v);
-  const signed = raw.replace(/[^0-9.,+\-]/g, '');
-  const s = bareAmount(raw);
-  if (!/\d/.test(s)) return NaN;
-  let dec = decimalSeparator(s);
-  if (dec === null) dec = decimal || (s.includes('.') ? ',' : '.');
-  const thousands = dec === ',' ? '.' : ',';
-  const whole = dec ? s.split(dec)[0] : s;
-  // A repeated separator must form groups of three; anything else is not an amount.
-  if (!s.includes(dec || '\0') && s.includes(thousands) && !/^\d{1,3}([.,]\d{3})+$/.test(whole)) return NaN;
-  const n = Number(s.split(thousands).join('').replace(dec || '.', '.'));
-  if (!Number.isFinite(n)) return NaN;
-  return signed[0] === '-' || /\(.*\)/.test(raw) ? -n : n;
-}
-
-/* --------------------------------------------------------- categories */
-
-export const parseKeywords = s => String(s || '').split(/[,;]/).map(x => x.trim().toLowerCase()).filter(Boolean);
-
-// Keywords match from the start of a word, so "sainsbury" finds "SAINSBURYS" but "fee" does not find "coffee".
-// Keywords of three characters or fewer must be the whole word (a plural "s" is fine).
-export function keywordRegex(kw) {
-  const literal = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`(?<![\\p{L}\\p{N}])${literal}${kw.length <= 3 ? 's?(?!\\p{L})' : ''}`, 'iu');
-}
-
-// categories: [{ name, keywords }] → rules, longest keyword first.
-export function buildRules(categories) {
-  return categories
-    .flatMap(c => parseKeywords(c.keywords).filter(kw => kw.length >= 3).map(kw => ({ kw, name: c.name, re: keywordRegex(kw) })))
-    .sort((a, b) => b.kw.length - a.kw.length);
-}
-
-export const matchCategory = (rules, desc) => rules.find(r => r.re.test(String(desc || '')))?.name || 'uncategorised';
-
 /* ------------------------------------------------------------- backup */
 
-export const BACKUP_TABLES = ['accounts', 'investments', 'recurring', 'valuations', 'transactions', 'hw_categories'];
+export const BACKUP_TABLES = ['accounts', 'investments', 'recurring', 'valuations', 'transactions', 'hw_categories', 'snapshots'];
 
 // Gives every backup row a fresh id and points account_id / entity_id at the new ids.
 // Fresh ids mean a restore never overwrites a live record, even one owned by another account.
@@ -90,5 +22,87 @@ export function remapBackup(dump, newId) {
   tables.valuations.forEach(v => {
     if (v.entity_id != null) v.entity_id = linked(v.entity_type === 'investment' ? ids.investments : ids.accounts, v.entity_id);
   });
+  tables.snapshots.forEach(s => {
+    s.items = s.items.map(i => ({ ...i, entity_id: linked(i.kind === 'account' ? ids.accounts : ids.investments, i.entity_id) }));
+  });
   return tables;
+}
+
+/* ---------------------------------------------------------- snapshots */
+
+// rates: { eurPerGbp, usdPerGbp }
+export const toGbp = (amount, currency, rates) => currency === 'GBP' ? amount : amount / (currency === 'USD' ? rates.usdPerGbp : rates.eurPerGbp);
+
+// Uses the exchange rates stored with the snapshot, so a past total never moves.
+export const snapshotTotal = (snapshot, kind = null) => snapshot.items
+  .filter(i => !kind || i.kind === kind)
+  .reduce((sum, i) => sum + toGbp(i.value, i.currency, snapshot.rates), 0);
+
+// Adds `change` to each item (null when the account was not in the previous snapshot, or changed currency).
+export function compareSnapshots(snapshot, previous) {
+  const before = new Map((previous ? previous.items : []).map(i => [i.entity_id, i]));
+  const now = new Set(snapshot.items.map(i => i.entity_id));
+  return {
+    items: snapshot.items.map(i => {
+      const old = before.get(i.entity_id);
+      return { ...i, change: old && old.currency === i.currency ? i.value - old.value : null };
+    }),
+    removed: [...before.values()].filter(i => !now.has(i.entity_id))
+  };
+}
+
+// The app never asks for account numbers, but one may have been typed into a name.
+export const hideNumbers = text => String(text ?? '')
+  .replace(/\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,}(?: ?[A-Z0-9]{1,4})?\b/g, '[number removed]')
+  .replace(/(?<!\d)\d{2}-\d{2}-\d{2}(?!\d)/g, '[number removed]')
+  .replace(/\d{6,}/g, '[number removed]');
+
+const money = (n, currency) => new Intl.NumberFormat('en-GB', { style: 'currency', currency, minimumFractionDigits: 2 }).format(n);
+const change = (n, currency) => Math.abs(n) < 0.005 ? 'no change' : (n > 0 ? '+' : '') + money(n, currency);
+const cell = text => hideNumbers(text).replace(/\s+/g, ' ').replace(/\|/g, '/').trim();
+const table = (head, rows) => [head, head.map(() => '---'), ...rows].map(r => `| ${r.join(' | ')} |`).join('\n');
+const KINDS = { account: 'Bank account', investment: 'Investment', pension: 'Pension' };
+
+// Plain Markdown that any AI chat can read. `snapshots` are oldest first; `live` supplies the value log from before the first one.
+export function snapshotDocument(snapshots, live = {}) {
+  const latest = snapshots.at(-1), previous = snapshots.at(-2);
+  const { items, removed } = compareSnapshots(latest, previous);
+  const { rates } = latest;
+  const out = [
+    `# My finances on ${latest.taken_on}`,
+    `Balances I recorded by hand. Dates are year-month-day. Totals are in GBP, converted at ${rates.date ? `the European Central Bank rates of ${rates.date}` : 'approximate rates'}: £1 = €${rates.eurPerGbp}, £1 = $${rates.usdPerGbp}. Older snapshots use the rates from their own day.`,
+    '## Totals',
+    table(['', 'Value in GBP'], [
+      ['Net worth', money(snapshotTotal(latest), 'GBP')],
+      ['Bank accounts', money(snapshotTotal(latest, 'account'), 'GBP')],
+      ['Investments', money(snapshotTotal(latest, 'investment'), 'GBP')],
+      ['Pensions', money(snapshotTotal(latest, 'pension'), 'GBP')]
+    ]),
+    '## Accounts',
+    table(['Name', 'Provider', 'Type', 'Interest rate', 'Value', 'Value in GBP', ...(previous ? [`Change since ${previous.taken_on}`] : [])],
+      items.map(i => [cell(i.name), cell(i.provider) || '-', KINDS[i.kind], i.interest_rate == null ? '-' : `${i.interest_rate}%`, money(i.value, i.currency), money(toGbp(i.value, i.currency, rates), 'GBP'),
+        ...(previous ? [i.change === null ? 'new' : change(i.change, i.currency)] : [])]))
+  ];
+  if (removed.length) out.push(`In the previous snapshot but not in this one: ${removed.map(i => `${cell(i.name)} (${money(i.value, i.currency)})`).join(', ')}.`);
+
+  if (previous) {
+    out.push('## Net worth over time', table(['Date', 'Net worth in GBP', 'Change'],
+      snapshots.map((s, n) => [s.taken_on, money(snapshotTotal(s), 'GBP'), n ? change(snapshotTotal(s) - snapshotTotal(snapshots[n - 1]), 'GBP') : '-'])));
+    // Latest details win, and accounts that have since gone are kept.
+    const known = new Map();
+    snapshots.forEach(s => s.items.forEach(i => known.set(i.entity_id, i)));
+    out.push('## Each account over time', table(['Date', ...[...known.values()].map(i => cell(i.provider ? `${i.name} (${i.provider})` : i.name))],
+      snapshots.map(s => {
+        const values = new Map(s.items.map(i => [i.entity_id, i]));
+        return [s.taken_on, ...[...known.keys()].map(id => values.has(id) ? money(values.get(id).value, values.get(id).currency) : '-')];
+      })));
+  }
+
+  const names = new Map([...(live.accounts || []), ...(live.investments || [])].map(r => [r.id, r]));
+  const earlier = (live.valuations || []).filter(v => v.recorded_on < snapshots[0].taken_on && names.has(v.entity_id));
+  if (earlier.length) {
+    out.push('## Values recorded before my first snapshot', table(['Date', 'Name', 'Value'],
+      earlier.map(v => [v.recorded_on, cell(names.get(v.entity_id).name), money(Number(v.value), names.get(v.entity_id).currency)])));
+  }
+  return out.join('\n\n') + '\n';
 }
