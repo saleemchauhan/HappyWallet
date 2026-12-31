@@ -1,4 +1,8 @@
-import { verifyIdToken, jsonHeaders } from './_fb-auth.js';
+import { guard, reply as json } from './_guard.js';
+
+const MAX_BODY = 200_000;
+const MAX_ROWS = 150;
+const MAX_CATEGORIES = 100;
 
 function extractJsonArray(content) {
   let s = content.trim();
@@ -13,29 +17,15 @@ function extractJsonArray(content) {
 
 export async function onRequest(context) {
   const env = context.env || {};
-  const projectId = env.FIREBASE_PROJECT_ID || 'happywallet-30b4e';
-  const headers = { ...jsonHeaders, 'Content-Type': 'application/json' };
-  const json = (status, body) => new Response(JSON.stringify(body), { status, headers });
-  const request = context.request;
-
-  if (request.method === 'OPTIONS') return new Response('ok', { status: 200, headers });
-  if (request.method !== 'POST') return json(405, { error: 'Method not allowed' });
-
-  const token = (request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
-  try { await verifyIdToken(token, projectId); }
-  catch { return json(401, { error: 'Unauthorized — sign in again.' }); }
-
+  const { response, body } = await guard(context, MAX_BODY);
+  if (response) return response;
   const apiKey = env.OPENAI_API_KEY;
-  if (!apiKey) return json(503, { error: 'AI categorisation is not configured yet. Set the OPENAI_API_KEY environment variable in Cloudflare: Pages project → Settings → Environment variables.' });
 
-  let body;
-  try { body = await request.json(); }
-  catch { return json(400, { error: 'Invalid request body.' }); }
-
-  const rows = (Array.isArray(body.rows) ? body.rows : []).slice(0, 300);
+  const rows = (Array.isArray(body.rows) ? body.rows : []).slice(0, MAX_ROWS).map(r => r || {});
   const cats = (Array.isArray(body.categories) ? body.categories : [])
-    .map(c => String(c).trim())
-    .filter(c => c && c !== 'uncategorised');
+    .map(c => String(c).trim().slice(0, 60))
+    .filter(c => c && c !== 'uncategorised')
+    .slice(0, MAX_CATEGORIES);
   if (!rows.length) return json(400, { error: 'No transactions provided to categorise.' });
   if (!cats.length) return json(400, { error: 'No categories provided.' });
 
@@ -45,7 +35,7 @@ export async function onRequest(context) {
     const amt = Number(r.amount) || 0;
     const sign = amt < 0 ? 'OUT' : 'IN';
     const desc = String(r.name || 'Unknown').replace(/\s+/g, ' ').trim().slice(0, 160) || 'Unknown';
-    return `R${i}: ${sign} ${Math.abs(amt).toFixed(2)} ${String(r.currency || '').toUpperCase()} on ${String(r.date || '?')} — ${desc}`;
+    return `R${i}: ${sign} ${Math.abs(amt).toFixed(2)} ${String(r.currency || '').toUpperCase().slice(0, 3)} on ${String(r.date || '?').slice(0, 10)} — ${desc}`;
   });
 
   const system = [

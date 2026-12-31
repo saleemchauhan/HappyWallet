@@ -135,7 +135,7 @@ supabase secrets set OPENAI_MODEL=…                # optional; default gpt-4o-
 
 #### Restore
 
-- **More → Restore data** rebuilds all collections from a backup file after a destructive confirmation; it wipes `accounts`, `investments`, `recurring`, `valuations`, `transactions` and `hw_categories` for the signed-in user, then bulk-adds the backup's rows. Used for the one-time migration from Supabase.
+- **More → Restore data** rebuilds all collections from a backup file after a destructive confirmation; it saves the backup's rows under new ids (keeping the links between records), then removes the previous `accounts`, `investments`, `recurring`, `valuations`, `transactions` and `hw_categories` rows of the signed-in user. If saving fails, the existing data is kept. Used for the one-time migration from Supabase.
 
 ## 6e. Supabase → Firebase migration (status)
 

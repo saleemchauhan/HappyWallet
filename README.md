@@ -156,7 +156,7 @@ Firestore rules enforce owner-only access:
 - updates must preserve ownership
 - deletes require ownership
 
-The AI endpoints independently verify the Firebase ID token before calling the model provider.
+The AI endpoints independently verify the Firebase ID token, and accept only the user ids in `AI_ALLOWED_UIDS`, before calling the model provider.
 
 That creates two useful boundaries:
 
@@ -202,9 +202,14 @@ For the Firebase-backed build, configure:
 ```
 FIREBASE_PROJECT_ID
 OPENAI_API_KEY
+AI_ALLOWED_UIDS   # Firebase user ids allowed to use the AI features, comma separated
 OPENAI_BASE_URL   # optional
 OPENAI_MODEL      # optional
 ```
+
+The AI endpoints stay switched off until `AI_ALLOWED_UIDS` is set, because sign-up is open and every AI request is billed to your key. Your user id is in the Firebase console under Authentication → Users.
+
+Run the tests with `node --test tests/*.test.mjs` (Node 22, no install needed).
 
 See the existing project files and requirements documentation for the full setup.
 

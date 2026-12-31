@@ -54,6 +54,19 @@ export async function dbBulkAdd(table, rows) {
   }
 }
 
+export const dbNewId = table => doc(collection(fdb, table)).id;
+
+// Like dbBulkAdd, but each row is stored under its own `id`.
+export async function dbBulkSet(table, rows) {
+  const u = uid();
+  if (!u) throw new Error('You are signed out.');
+  for (let i = 0; i < rows.length; i += 480) {
+    const b = writeBatch(fdb);
+    rows.slice(i, i + 480).forEach(({ id, ...data }) => b.set(doc(fdb, table, id), { ...data, userId: u }));
+    await b.commit();
+  }
+}
+
 export async function dbBulkDelete(table, ids) {
   for (let i = 0; i < ids.length; i += 480) {
     const b = writeBatch(fdb);

@@ -1,5 +1,6 @@
 import { onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, sendPasswordResetEmail, confirmPasswordReset } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
-import { auth, uid, dbList, dbInsert, dbUpdate, dbDelete, dbBulkAdd, dbBulkDelete } from './db.js';
+import { auth, uid, dbList, dbInsert, dbUpdate, dbDelete, dbBulkAdd, dbBulkDelete, dbNewId, dbBulkSet } from './db.js';
+import { toNumber, detectDecimal, parseKeywords, buildRules, matchCategory, remapBackup, BACKUP_TABLES } from './logic.js';
 
 const $ = id => document.getElementById(id);
 const sym = c => ({ EUR: '€', GBP: '£', USD: '$' }[c] || c || '');
@@ -161,18 +162,33 @@ async function importBackup() {
     try { dump = JSON.parse(await f.text()); }
     catch { return toast('That file is not a valid JSON backup.'); }
     if (!dump || dump.app !== 'happywallet') return toast('Not a Happy Wallet backup file.');
-    const tables = ['accounts', 'investments', 'recurring', 'valuations', 'transactions', 'hw_categories'];
-    const total = tables.reduce((n, t) => n + (dump[t] || []).length, 0);
+    const tables = BACKUP_TABLES;
+    const total = tables.reduce((n, t) => n + (Array.isArray(dump[t]) ? dump[t].length : 0), 0);
     if (!total) return toast('The backup file contains no data.');
     if (!confirm(`This will REPLACE all current data on all your devices with the backup (${total} records). Continue?`)) return;
+    // Write the backup first and remove the old records only once all of it is saved.
+    const next = remapBackup(dump, dbNewId);
+    const old = {};
     try {
-      for (const t of tables) {
-        const ids = (await dbList(t)).map(r => r.id);
-        if (ids.length) await dbBulkDelete(t, ids);
-      }
-      for (const t of tables) if (dump[t] && dump[t].length) await dbBulkAdd(t, dump[t]);
+      for (const t of tables) old[t] = (await dbList(t)).map(r => r.id);
+      for (const t of tables) await dbBulkSet(t, next[t]);
     } catch (err) {
-      return toast('Restore failed: ' + (err.message || err));
+      let undone = true;
+      for (const t of tables) {
+        if (!old[t]) continue;
+        try {
+          const before = new Set(old[t]);
+          await dbBulkDelete(t, (await dbList(t)).map(r => r.id).filter(id => !before.has(id)));
+        } catch { undone = false; }
+      }
+      await refresh().catch(() => {});
+      return toast(`Restore failed, and your existing data was kept${undone ? '' : ', but some backup records were left alongside it. Run the restore again to clear them'}. ${err.message || err}`);
+    }
+    try {
+      for (const t of tables) await dbBulkDelete(t, old[t]);
+    } catch (err) {
+      await refresh().catch(() => {});
+      return toast('Your backup was restored, but some old records could not be removed. Run the restore again to clear them. ' + (err.message || err));
     }
     toast(`Restored ${total} records from backup.`);
     await refresh();
@@ -277,6 +293,7 @@ function currencyFlow(currency, days) {
   return { in: inT, out: outT, net: inT - outT };
 }
 
+const liquidCashGbp = () => DB.accounts.filter(a => a.verification_status === 'verified').reduce((s, a) => s + toGbp(Number(a.balance), a.currency), 0);
 const toGbp = (amount, c) => c === 'GBP' ? amount : c === 'USD' ? amount * FX.gbpPerUsd : amount * FX.gbpPerEur;
 const monthLabel = k => new Date(Number(k.slice(0, 4)), Number(k.slice(5, 7)) - 1, 1).toLocaleString('en-GB', { month: 'short' });
 
@@ -490,7 +507,7 @@ function renderCashflow() {
   // Calculate savings metrics for the header
   const last30Data = getSpendingData(30);
   const savingsRate = last30Data.totalIncome > 0 ? ((last30Data.totalIncome - last30Data.totalExpense) / last30Data.totalIncome * 100) : 0;
-  const liquidCash = DB.accounts.filter(a => a.verification_status === 'verified' && a.type === 'CHECKING').reduce((s, a) => toGbp(Number(a.balance), a.currency), 0);
+  const liquidCash = liquidCashGbp();
   const monthlyExpense = last30Data.totalExpense;
   const emergencyMonths = monthlyExpense > 0 ? liquidCash / monthlyExpense : 0;
   
@@ -581,7 +598,8 @@ let spendingPeriod = 30;
 
 function getSpendingData(days) {
   const cutoff = addDays(startOfToday(), -days);
-  const txs = DB.transactions.filter(t => parseDate(t.occurred_on) >= cutoff);
+  // Totals mix currencies, so they use `gbp`; `amount` stays in the transaction's own currency.
+  const txs = DB.transactions.filter(t => parseDate(t.occurred_on) >= cutoff).map(t => ({ ...t, gbp: toGbp(Number(t.amount), t.currency) }));
   
   const expenses = txs.filter(t => t.transaction_type === 'expense');
   const income = txs.filter(t => t.transaction_type === 'income');
@@ -590,13 +608,13 @@ function getSpendingData(days) {
   expenses.forEach(t => {
     const cat = t.category || 'uncategorised';
     if (!byCategory[cat]) byCategory[cat] = { total: 0, count: 0, transactions: [] };
-    byCategory[cat].total += Number(t.amount);
+    byCategory[cat].total += t.gbp;
     byCategory[cat].count++;
     byCategory[cat].transactions.push(t);
   });
   
-  const totalExpense = expenses.reduce((s, t) => s + Number(t.amount), 0);
-  const totalIncome = income.reduce((s, t) => s + Number(t.amount), 0);
+  const totalExpense = expenses.reduce((s, t) => s + t.gbp, 0);
+  const totalIncome = income.reduce((s, t) => s + t.gbp, 0);
   
   return { expenses, income, byCategory, totalExpense, totalIncome, txs };
 }
@@ -604,7 +622,7 @@ function getSpendingData(days) {
 function renderSpending() {
   const data = getSpendingData(spendingPeriod);
   const prevData = getSpendingData(spendingPeriod * 2);
-  const prevPeriodExpense = prevData.expenses.filter(t => parseDate(t.occurred_on) < addDays(startOfToday(), -spendingPeriod)).reduce((s, t) => s + Number(t.amount), 0);
+  const prevPeriodExpense = prevData.expenses.filter(t => parseDate(t.occurred_on) < addDays(startOfToday(), -spendingPeriod)).reduce((s, t) => s + t.gbp, 0);
   
   const savingsRate = data.totalIncome > 0 ? ((data.totalIncome - data.totalExpense) / data.totalIncome * 100) : 0;
   const expenseChange = prevPeriodExpense > 0 ? ((data.totalExpense - prevPeriodExpense) / prevPeriodExpense * 100) : 0;
@@ -612,7 +630,7 @@ function renderSpending() {
   const avgDailyExpense = data.totalExpense / spendingPeriod;
   
   // Calculate emergency fund coverage
-  const liquidCash = DB.accounts.filter(a => a.verification_status === 'verified' && a.type === 'CHECKING').reduce((s, a) => toGbp(Number(a.balance), a.currency), 0);
+  const liquidCash = liquidCashGbp();
   const monthlyExpense = getSpendingData(30).totalExpense;
   const emergencyMonths = monthlyExpense > 0 ? liquidCash / monthlyExpense : 0;
   
@@ -675,7 +693,7 @@ function renderSpending() {
   
   const topExp = $('topExpenses');
   topExp.replaceChildren();
-  const topTxs = [...data.expenses].sort((a, b) => Number(b.amount) - Number(a.amount)).slice(0, 10);
+  const topTxs = [...data.expenses].sort((a, b) => b.gbp - a.gbp).slice(0, 10);
   
   if (!topTxs.length) {
     const e = document.createElement('p');
@@ -693,7 +711,7 @@ function renderSpending() {
           <strong>${esc(t.name)}</strong>
           <small>${acc ? acc.name : '—'} · ${t.category || 'uncategorised'}</small>
         </div>
-        <div class="te-amount">£${Number(t.amount).toFixed(2)}</div>
+        <div class="te-amount">${esc(sym(t.currency))}${Number(t.amount).toFixed(2)}</div>
       `;
       topExp.append(row);
     });
@@ -701,8 +719,8 @@ function renderSpending() {
   
   const trends = $('spendingTrends');
   const last30 = getSpendingData(30).totalExpense;
-  const prev30 = getSpendingData(60).expenses.filter(t => parseDate(t.occurred_on) < addDays(startOfToday(), -30)).reduce((s, t) => s + Number(t.amount), 0);
-  const prev60 = getSpendingData(90).expenses.filter(t => parseDate(t.occurred_on) < addDays(startOfToday(), -60)).reduce((s, t) => s + Number(t.amount), 0);
+  const prev30 = getSpendingData(60).expenses.filter(t => parseDate(t.occurred_on) < addDays(startOfToday(), -30)).reduce((s, t) => s + t.gbp, 0);
+  const prev60 = getSpendingData(90).expenses.filter(t => parseDate(t.occurred_on) < addDays(startOfToday(), -60)).reduce((s, t) => s + t.gbp, 0);
   
   trends.innerHTML = `
     <div class="trend-comparison">
@@ -1084,7 +1102,6 @@ async function saveInvestment() {
     current_value: value,
     account_type: isPension ? 'pension' : 'investment',
     div_yield: dy === '' ? null : Number(dy),
-    verification_status: 'draft',
     ...(investmentPerfAvailable ? { purchase_value: pv === '' ? null : Number(pv), purchase_date: pd === '' ? null : pd } : null)
   };
   let id = editing.id;
@@ -1092,7 +1109,7 @@ async function saveInvestment() {
     if (editing.id) {
       await dbUpdate('investments', editing.id, payload);
     } else {
-      id = (await dbInsert('investments', payload)).id;
+      id = (await dbInsert('investments', { ...payload, verification_status: 'draft' })).id;
     }
   } catch (err) {
     return toast(`Could not save: ${err.message || err}`);
@@ -1153,7 +1170,6 @@ const DEFAULT_CATEGORIES = ['Groceries', 'Dining & takeaways', 'Subscriptions', 
 
 let CATEGORIES = [...DEFAULT_CATEGORIES];
 let categoriesDbAvailable = false;
-let categoryKeywords = {};
 let KEYWORD_RULES = [];
 
 const DEFAULT_RULES = [
@@ -1172,21 +1188,13 @@ const DEFAULT_RULES = [
   [/transfer|contant|atm|cash|withdrawal|pin|overtime|spaar/i, 'Cash & transfers']
 ];
 
-const parseKeywordsVal = s => String(s || '').split(/[,;]/).map(x => x.trim().toLowerCase()).filter(Boolean).join(', ');
-
-function buildKeywordRules() {
-  KEYWORD_RULES = [];
-  Object.entries(categoryKeywords).forEach(([name, kws]) => kws.forEach(kw => { if (kw.length >= 3) KEYWORD_RULES.push({ kw, name }); }));
-  KEYWORD_RULES.sort((a, b) => b.kw.length - a.kw.length);
-}
+const parseKeywordsVal = s => parseKeywords(s).join(', ');
 
 function applyCategoryRows(rows) {
   DB.categories = rows.slice().sort((a, b) => a.name.localeCompare(b.name));
   CATEGORIES = DB.categories.map(c => c.name);
   if (!CATEGORIES.includes('uncategorised')) CATEGORIES.push('uncategorised');
-  categoryKeywords = {};
-  DB.categories.forEach(c => { categoryKeywords[c.name] = parseKeywordsVal(c.keywords).split(',').filter(Boolean); });
-  buildKeywordRules();
+  KEYWORD_RULES = buildRules(DB.categories);
 }
 
 async function seedDefaultCategories() {
@@ -1230,10 +1238,7 @@ async function reloadCategories() {
 
 const categorise = desc => {
   const s = String(desc || '').toLowerCase();
-  if (categoriesDbAvailable) {
-    for (const r of KEYWORD_RULES) if (s.includes(r.kw)) return r.name;
-    return 'uncategorised';
-  }
+  if (categoriesDbAvailable) return matchCategory(KEYWORD_RULES, s);
   for (const [re, cat] of DEFAULT_RULES) if (re.test(s)) return cat;
   return 'uncategorised';
 };
@@ -1317,7 +1322,7 @@ function renderCategoryEditor(row) {
       <input id="ceName" type="text" maxlength="60" placeholder="Category name" aria-label="Category name" value="${esc(row && row.name !== 'uncategorised' ? row.name : '')}" />
       <input id="ceKws" type="text" placeholder="Classify via keywords: comma separated, e.g. tesco, albert heijn" aria-label="Classification keywords" value="${esc(row ? (row.keywords || '') : '')}" />
     </div>
-    <p class="imp-hint">Keywords match against imported statement descriptions (case-insensitive, longer matches win). No keywords means imports of it fall back to "uncategorised".</p>
+    <p class="imp-hint">Keywords match against imported statement descriptions from the start of a word (case-insensitive, longer matches win; keywords of three letters or fewer must be the whole word). No keywords means imports of it fall back to "uncategorised".</p>
     <div class="m-actions">
       <button class="save-button" data-ce-save type="button">${row ? 'Save' : 'Add'}</button>
       <button class="ghost-button" data-ce-cancel type="button">Cancel</button>
@@ -1398,29 +1403,6 @@ function parseCsv(text) {
   return rows;
 }
 
-function toNumber(v) {
-  if (v == null) return NaN;
-  const raw = String(v);
-  let s = raw.replace(/[^0-9.,+\-]/g, '').trim();
-  if (!s) return NaN;
-  let neg = false;
-  if (s[0] === '-' || s[0] === '+') { neg = s[0] === '-'; s = s.slice(1); }
-  const hasComma = s.includes(','), hasDot = s.includes('.');
-  let n;
-  if (hasComma && hasDot) {
-    if (s.lastIndexOf(',') > s.lastIndexOf('.')) n = Number(s.replace(/\./g, '').replace(',', '.'));
-    else n = Number(s.replace(/,/g, ''));
-  } else if (hasComma) {
-    const tail = s.slice(s.lastIndexOf(',') + 1);
-    n = /^\d{2}$/.test(tail) ? Number(s.replace(',', '.')) : Number(s.replace(/,/g, ''));
-  } else if (hasDot) {
-    const tail = s.slice(s.lastIndexOf('.') + 1);
-    n = /^\d{2}$/.test(tail) ? Number(s) : Number(s.replace(/\./g, ''));
-  } else n = Number(s);
-  if (/\(.*\)/.test(raw)) n = -Math.abs(n);
-  return Number.isFinite(n) ? (neg ? -n : n) : NaN;
-}
-
 function toIsoDate(v) {
   const s0 = String(v || '').trim();
   if (!s0) return null;
@@ -1458,14 +1440,14 @@ function csvIndexes(headers) {
   };
 }
 
-function rowAmount(row, x) {
+function rowAmount(row, x, decimal) {
   if (x.debitCol >= 0 && x.creditCol >= 0) {
-    const d = toNumber(row[x.debitCol]), c = toNumber(row[x.creditCol]);
+    const d = toNumber(row[x.debitCol], decimal), c = toNumber(row[x.creditCol], decimal);
     if (!Number.isNaN(d) && d !== 0) return -Math.abs(d);
     if (!Number.isNaN(c) && c !== 0) return Math.abs(c);
   }
   if (x.amountCol >= 0) {
-    const a = toNumber(row[x.amountCol]);
+    const a = toNumber(row[x.amountCol], decimal);
     if (!Number.isNaN(a)) {
       if (x.afbijCol >= 0 && /^af/i.test(String(row[x.afbijCol]))) return -Math.abs(a);
       return a;
@@ -1482,10 +1464,12 @@ function readStatementRows(text, account) {
   const rows = [];
   const x = header ? csvIndexes(header) : null;
   if (!x || x.dateCol < 0 || (x.amountCol < 0 && x.debitCol < 0 && x.creditCol < 0 && x.afbijCol < 0)) return { rows: [], skipped: cells.length };
+  const amountCols = [x.amountCol, x.debitCol, x.creditCol].filter(i => i >= 0);
+  const decimal = detectDecimal(cells.filter(r => r !== header).flatMap(r => amountCols.map(i => r[i])));
   cells.forEach(r => {
     if (header && r === header) return;
     const date = toIsoDate(r[x.dateCol]);
-    const amount = rowAmount(r, x);
+    const amount = rowAmount(r, x, decimal);
     if (!date || Number.isNaN(amount)) { skipped++; return; }
     rows.push({ date, amount, payee: String(r[x.descCol >= 0 ? x.descCol : 0] || 'Unknown').replace(/^"|"$/g, '').trim().slice(0, 200) || 'Unknown' });
   });
@@ -1811,13 +1795,26 @@ function histCompare(a, b) {
   return x < y ? -histSort.dir : x > y ? histSort.dir : 0;
 }
 
+const histKey = r => txKey(r.date, r.type === 'expense' ? -r.amount : r.amount, r.name);
+
+function histDupCounts(rows) {
+  const counts = new Map();
+  rows.forEach(r => { const k = histKey(r); counts.set(k, (counts.get(k) || 0) + 1); });
+  return counts;
+}
+
+// The rows the current filters show, including "Only duplicates".
+function histVisible(all = histRows(), dupCount = histDupCounts(all)) {
+  return all.filter(r => histMatches(r) && (!histDupOnly || dupCount.get(histKey(r)) > 1));
+}
+
 function renderStatementHistory() {
   const all = histRows();
-  const dupCount = new Map();
-  all.forEach(r => { const k = txKey(r.date, r.type === 'expense' ? -r.amount : r.amount, r.name); dupCount.set(k, (dupCount.get(k) || 0) + 1); });
-  let rows = all.filter(histMatches);
-  if (histDupOnly) rows = rows.filter(r => dupCount.get(txKey(r.date, r.type === 'expense' ? -r.amount : r.amount, r.name)) > 1);
-  rows = rows.sort(histCompare);
+  const dupCount = histDupCounts(all);
+  const rows = histVisible(all, dupCount).sort(histCompare);
+  // Bulk actions must never reach a row the filters hide.
+  const shown = new Set(rows.map(r => r.id));
+  histSel.forEach(id => { if (!shown.has(id)) histSel.delete(id); });
   const pos = $('histWrap') ? $('histWrap').scrollTop : 0;
 
   const accSel = $('hAccount'), catSel = $('hCategory');
@@ -1908,12 +1905,7 @@ function aiCatSigned(t) { return t.type === 'expense' ? -t.amount : t.amount; }
 
 async function runAISuggestions() {
   if (aiCat.busy) return;
-  let candidates = histRows().filter(histMatches);
-  if (histDupOnly) {
-    const dupCount = new Map();
-    histRows().forEach(r => { const k = txKey(r.date, r.type === 'expense' ? -r.amount : r.amount, r.name); dupCount.set(k, (dupCount.get(k) || 0) + 1); });
-    candidates = candidates.filter(r => dupCount.get(txKey(r.date, r.type === 'expense' ? -r.amount : r.amount, r.name)) > 1);
-  }
+  const candidates = histVisible();
   if (!candidates.length) return toast('No transactions match the current filters — adjust the filters or search first.');
   const send = candidates.slice(0, AI_CAT_CAP).map((t, i) => ({
     label: 'R' + i, id: t.id, name: t.name, date: t.date,
@@ -2055,7 +2047,12 @@ async function applyBulkDelete() {
   const ids = [...histSel];
   if (!ids.length) return;
   const n = ids.length;
-  if (!confirm(`Delete ${n} imported transaction${n === 1 ? '' : 's'} permanently? This cannot be undone.`)) return;
+  const all = histRows();
+  const total = histDupCounts(all);
+  const picked = histDupCounts(all.filter(r => histSel.has(r.id)));
+  const wiped = [...picked].filter(([k, c]) => c > 1 && c === total.get(k)).length;
+  const warning = wiped ? ` This removes every copy of ${wiped} duplicated transaction${wiped === 1 ? '' : 's'}, not just the extras. Untick one copy of each to keep it.` : '';
+  if (!confirm(`Delete ${n} imported transaction${n === 1 ? '' : 's'} permanently?${warning} This cannot be undone.`)) return;
   try {
     await dbBulkDelete('transactions', ids);
   } catch (err) {
@@ -2246,7 +2243,7 @@ $('stmtHistoryPanel').addEventListener('click', e => {
     renderStatementHistory();
   } else if (e.target.matches('[data-selall]')) {
     const on = e.target.checked;
-    histRows().filter(histMatches).forEach(r => (on ? histSel.add(r.id) : histSel.delete(r.id)));
+    histVisible().forEach(r => (on ? histSel.add(r.id) : histSel.delete(r.id)));
     renderStatementHistory();
   } else if (e.target.matches('[data-bulk-apply]')) {
     applyBulkCategory();
