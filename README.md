@@ -9,8 +9,9 @@ HappyWallet is a responsive web app (PWA) for bank accounts, investments and pen
 **Snapshots**
 - A new snapshot starts from your latest balances, so you only change what moved
 - Saving one also updates the current balances, in a single all-or-nothing write
-- History shows how net worth and each account changed since the snapshot before
-- Taking a second snapshot on the same day updates that day's snapshot
+- The dashboard is organised by date: pick a snapshot date to see net worth and every account on that day, and the change since the snapshot before
+- Snapshots can be saved for earlier dates, at that day's exchange rates, and edited later
+- There is one snapshot per date; saving the same date again updates it
 
 **Advice from any AI, by hand**
 - Download a Markdown file, or copy the text, and give it to any AI chat

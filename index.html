@@ -26,7 +26,6 @@
         <a class="brand" href="#"><span class="brand-mark">H</span><span>Happy Wallet</span></a>
         <nav class="nav-links">
           <a class="active" href="#" data-view="overview"><span>⌂</span> Overview</a>
-          <a href="#" data-view="snapshots"><span>◈</span> Snapshots</a>
           <a href="#" data-view="cashflow"><span>◔</span> Cash flow</a>
           <a href="#" data-view="manage"><span>◉</span> Accounts</a>
         </nav>
@@ -43,61 +42,53 @@
         </header>
 
         <section class="page-content" id="view-overview">
-          <div class="eyebrow">YOUR FINANCIAL PICTURE</div>
-          <div class="title-row"><div><h1>Where your money stands</h1><p class="subtitle">Balances are stored privately and shown in their own currency.</p></div><span class="privacy-pill">● Private & encrypted</span></div>
-
-          <div class="fx-strip" id="fxStrip"></div>
-
-          <div class="net-worth-total" id="netWorthTotal" hidden aria-live="polite"></div>
-
-          <div class="attention-card snap-card">
-            <div><strong id="snapCardTitle"></strong><p id="snapCardText"></p></div>
-            <div class="snap-actions"><button class="ghost-button" id="snapCardDownload" data-download-snapshot type="button" hidden>Download</button><button class="add-button" data-new-snapshot type="button">＋ New snapshot</button></div>
+          <div class="dash-empty panel" id="dashEmpty" hidden>
+            <h1>Take your first snapshot</h1>
+            <p id="dashEmptyText"></p>
+            <button class="add-button" data-new-snapshot type="button">＋ New snapshot</button>
           </div>
 
-          <div class="currency-grid" id="currencyGrid" aria-live="polite"></div>
+          <div id="dash" hidden>
+            <div class="dash-head">
+              <div aria-live="polite"><div class="eyebrow">SNAPSHOT</div><h1 id="dashDate"></h1><p id="dashWhen"></p></div>
+              <button class="ghost-button" id="dashLatest" type="button" hidden>Back to latest</button>
+            </div>
+            <nav class="date-strip" id="dateStrip" aria-label="Snapshot dates"></nav>
 
-          <div class="attention-card" id="attentionCard" hidden>
-            <div class="attention-icon">!</div>
-            <div><strong>Not counted yet</strong><p id="attentionText"></p></div>
-            <button data-new-snapshot type="button">New snapshot →</button>
-          </div>
+            <div class="net-worth-total" id="dashTotal"></div>
+            <div id="dashNotices"></div>
 
-          <div class="summary-panel" id="cashflowStrip" aria-live="polite"></div>
-
-          <div class="content-grid">
-            <article class="panel cash-panel">
-              <div class="panel-header"><div><h2>Bank accounts</h2><p>Tap an account to change its details.</p></div></div>
-              <div class="source-note" id="fxNote"></div>
-              <div id="accountsList" aria-live="polite"></div>
+            <article class="panel dash-panel" id="chartPanel">
+              <div class="panel-header"><div><h2>Net worth over time</h2><p>Tap a point to see that date.</p></div></div>
+              <div class="dash-chart" id="dashChart"></div>
             </article>
 
-            <article class="panel">
-              <div class="panel-header"><div><h2>Invested</h2><p>Investments and pensions, grouped by provider.</p></div></div>
-              <div id="providersList" aria-live="polite"></div>
+            <article class="panel dash-panel">
+              <div class="panel-header"><div><h2>Accounts on this date</h2></div></div>
+              <div id="dashAccounts"></div>
+              <div class="snap-actions"><button class="ghost-button" id="dashEdit" type="button">Edit this snapshot</button><button class="ghost-button danger" id="dashDelete" type="button">Delete</button></div>
+            </article>
+
+            <article class="panel dash-panel">
+              <div class="panel-header"><div><h2>All snapshots</h2></div></div>
+              <div id="dashHistory"></div>
+            </article>
+
+            <article class="panel dash-panel">
+              <div class="panel-header"><div><h2>Ask an AI for advice</h2><p>Attach the file to ChatGPT, Claude, Gemini or any other AI, or copy the text and paste it in. It has every snapshot, with your account names, providers, interest rates and balances. Any account numbers in names are taken out.</p></div></div>
+              <div class="snap-actions"><button class="save-button" data-download-snapshot type="button">Download snapshots</button><button class="ghost-button" id="btnCopySnapshot" type="button">Copy text</button></div>
             </article>
           </div>
         </section>
 
-        <section class="page-content" id="view-snapshots" hidden>
-          <div class="eyebrow">SNAPSHOTS</div>
-          <div class="title-row"><div><h1>Your money over time</h1><p class="subtitle">A snapshot records what is in every account on one day.</p></div></div>
-
-          <form class="panel snap-panel" id="snapForm" hidden>
-            <div class="panel-header"><div><h2>New snapshot</h2><p id="snapHint"></p></div></div>
+        <section class="page-content" id="view-snapshot" hidden>
+          <form class="panel dash-panel" id="snapForm">
+            <div class="eyebrow" id="snapTitle">New snapshot</div>
+            <label class="snap-date"><span>Balances on</span><input id="snapDate" type="date" required /></label>
+            <p class="snap-hint" id="snapHint"></p>
             <div id="snapFields"></div>
-            <div class="snap-foot"><span>Total in £ <b id="snapTotal"></b></span><div class="snap-actions"><button class="ghost-button" id="snapCancel" type="button">Cancel</button><button class="save-button" id="snapSave" type="submit">Save snapshot</button></div></div>
+            <div class="snap-foot"><span>Total in £ <b id="snapTotal"></b></span><div class="snap-actions"><button class="ghost-button" id="snapCancel" type="button">Cancel</button><button class="save-button" id="snapSave" type="submit">Save</button></div></div>
           </form>
-
-          <article class="panel snap-panel" id="snapDownloadPanel" hidden>
-            <div class="panel-header"><div><h2>Ask an AI for advice</h2><p>Attach the file to ChatGPT, Claude, Gemini or any other AI, or copy the text and paste it in. It has your account names, providers, interest rates and balances, including past ones. Any account numbers in names are taken out.</p></div></div>
-            <div class="snap-actions"><button class="save-button" data-download-snapshot type="button">Download snapshots</button><button class="ghost-button" id="btnCopySnapshot" type="button">Copy text</button></div>
-          </article>
-
-          <article class="panel snap-panel">
-            <div class="panel-header"><div><h2>History</h2><p>Open a snapshot to see each account. Changes are since the snapshot before it.</p></div></div>
-            <div id="snapHistory" aria-live="polite"></div>
-          </article>
         </section>
 
         <section class="page-content" id="view-cashflow" hidden>
@@ -162,7 +153,6 @@
 
     <nav class="bottom-nav" aria-label="Mobile navigation">
       <a class="active" href="#" data-view="overview"><span>⌂</span><span>Overview</span></a>
-      <a href="#" data-view="snapshots"><span>◈</span><span>Snapshots</span></a>
       <a href="#" data-view="cashflow"><span>◔</span><span>Cash flow</span></a>
       <a href="#" data-view="manage"><span>◉</span><span>Accounts</span></a>
     </nav>

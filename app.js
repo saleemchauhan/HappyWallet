@@ -5,7 +5,7 @@ import { remapBackup, BACKUP_TABLES, toGbp as convertToGbp, snapshotTotal, compa
 const $ = id => document.getElementById(id);
 const sym = c => ({ EUR: '€', GBP: '£', USD: '$' }[c] || c || '');
 const fmt = (v, c, dec = 0) => {
-  const digits = new Intl.NumberFormat('en-GB', { maximumFractionDigits: dec }).format(Math.abs(Number(v) || 0));
+  const digits = new Intl.NumberFormat('en-GB', { maximumFractionDigits: dec, minimumFractionDigits: Number.isInteger(Number(v)) ? 0 : dec }).format(Math.abs(Number(v) || 0));
   return `${Number(v) < 0 && /[1-9]/.test(digits) ? '−' : ''}${sym(c)}${digits}`;
 };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
@@ -24,7 +24,7 @@ const toast = message => {
 
 const DB = { accounts: [], investments: [], recurring: [], valuations: [], snapshots: [] };
 let snapshotsLoaded = false;
-const FX = { eurPerGbp: 1.132, gbpPerEur: 0.8834, usdPerGbp: 1.28, date: null, live: false };
+const FX = { eurPerGbp: 1.132, usdPerGbp: 1.28, date: null, live: false };
 const projectMonths = 3;
 let modalAddKind = 'investment';
 let editing = { kind: null, id: null, row: null };
@@ -109,7 +109,7 @@ async function loadRate() {
   try {
     const r = await (await fetch('https://api.frankfurter.app/latest?from=GBP&to=EUR,USD')).json();
     if (r && r.rates) {
-      if (r.rates.EUR) { FX.eurPerGbp = r.rates.EUR; FX.gbpPerEur = Number((1 / FX.eurPerGbp).toFixed(4)); }
+      if (r.rates.EUR) { FX.eurPerGbp = r.rates.EUR; }
       if (r.rates.USD) { FX.usdPerGbp = r.rates.USD; }
       FX.date = r.date || null;
       FX.live = true;
@@ -302,7 +302,6 @@ function currencyFlow(currency, days) {
   return { in: inT, out: outT, net: inT - outT };
 }
 
-const toGbp = (amount, c) => convertToGbp(amount, c, FX);
 const monthLabel = k => new Date(Number(k.slice(0, 4)), Number(k.slice(5, 7)) - 1, 1).toLocaleString('en-GB', { month: 'short' });
 
 function monthlyBuckets(account, months) {
@@ -330,138 +329,135 @@ function monthlyBuckets(account, months) {
 
 /* ----------------------------------------------------------- overview */
 
+const niceDate = d => parseDate(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+const longDate = d => parseDate(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+const changeHtml = (n, currency, dec = 2) => Math.abs(n) < 0.005 ? '<span class="snap-same">no change</span>' : `<span class="${n > 0 ? 'delta-pos' : 'delta-neg'}">${n > 0 ? '+' : '−'}${fmt(Math.abs(n), currency, dec)}</span>`;
+const KIND_LABELS = { account: 'Bank accounts', investment: 'Investments', pension: 'Pensions' };
+let viewedDate = null; // the snapshot on screen; null means the latest
+
+function daysAgo(date) {
+  const n = Math.round((startOfToday() - parseDate(date)) / 86400000);
+  return n <= 0 ? 'Today' : n === 1 ? 'Yesterday' : `${n} days ago`;
+}
+
+function viewSnapshot(date) {
+  viewedDate = date;
+  renderOverview();
+}
+
 function renderOverview() {
-  const currencies = new Set();
-  DB.accounts.filter(a => a.verification_status !== 'archived').forEach(a => currencies.add(a.currency));
-  DB.investments.filter(i => i.verification_status !== 'archived').forEach(i => currencies.add(i.currency));
-
-  const fxParts = [];
-  if (currencies.size) {
-    if (currencies.has('GBP') && currencies.has('EUR')) fxParts.push(`£1 = €${FX.eurPerGbp.toFixed(4)}`, `€1 = £${FX.gbpPerEur.toFixed(4)}`);
-    else if (currencies.has('EUR')) fxParts.push(`€1 = £${FX.gbpPerEur.toFixed(4)}`);
-    else if (currencies.has('GBP')) fxParts.push(`£1 = €${FX.eurPerGbp.toFixed(4)}`);
-    if (currencies.has('USD')) fxParts.push(`£1 = $${FX.usdPerGbp.toFixed(4)}`);
+  const all = DB.snapshots, n = all.length;
+  $('dashEmpty').hidden = n > 0;
+  $('dash').hidden = !n;
+  if (!n) {
+    $('dashEmptyText').textContent = snapshotsLoaded
+      ? 'Record what is in each account on one day. Every snapshot you add shows up here by date, so you can see how things change.'
+      : 'Your snapshots could not be loaded. Check your connection and reload the page.';
+    return;
   }
-  $('fxStrip').innerHTML = fxParts.length
-    ? `<span class="fx-pair">${fxParts.join('</span><span class="fx-pair">')}</span><span class="fx-note">ECB reference${FX.live ? '' : ' (offline, cached rate)'} · ${FX.date || '—'}</span>`
-    : '<span class="fx-note">Add an account to see currencies.</span>';
-  $('fxNote').textContent = FX.live ? `Reference rate (ECB) · ${FX.date}` : 'Reference rate unavailable offline — using a cached rate.';
+  let at = all.findIndex(s => s.taken_on === viewedDate);
+  if (at < 0) at = n - 1;
+  const s = all[at], prev = all[at - 1], isLatest = at === n - 1;
+  viewedDate = isLatest ? null : s.taken_on;
+  const total = snapshotTotal(s), before = prev ? snapshotTotal(prev) : 0;
 
-  const perCur = {};
-  [...currencies].forEach(c => {
-    perCur[c] = {
-      cash: DB.accounts.filter(a => a.verification_status === 'verified' && a.currency === c).reduce((s, a) => s + Number(a.balance), 0),
-      invested: DB.investments.filter(i => i.verification_status === 'verified' && i.currency === c).reduce((s, i) => s + Number(i.current_value), 0)
-    };
-  });
-  const gbpTotal = [...currencies].reduce((s, c) => s + toGbp(perCur[c].cash + perCur[c].invested, c), 0);
-  
-  // Compare with the snapshot before the latest one, because the latest normally matches today's balances.
-  const latest = DB.snapshots.at(-1);
-  const prevSnapshot = DB.snapshots.at(-2) || (latest && latest.taken_on < todayISO() ? latest : null);
-  const prevNetWorth = prevSnapshot ? snapshotTotal(prevSnapshot) : 0;
-  const netWorthDelta = prevSnapshot ? gbpTotal - prevNetWorth : 0;
-  const netWorthDeltaPct = prevNetWorth > 0 ? (netWorthDelta / prevNetWorth * 100) : 0;
-  const prevIn = (c, isCash) => prevSnapshot ? prevSnapshot.items.filter(i => i.currency === c && (i.kind === 'account') === isCash).reduce((s, i) => s + i.value, 0) : 0;
-  renderSnapshotCard();
-  
-  $('netWorthTotal').hidden = !currencies.size;
-  if (currencies.size) {
-    const deltaHtml = prevSnapshot ? `<span class="net-delta ${netWorthDelta >= 0 ? 'positive' : 'negative'}">${netWorthDelta >= 0 ? '↑' : '↓'} ${fmt(Math.abs(netWorthDelta), 'GBP', 0)} (${Math.abs(netWorthDeltaPct).toFixed(1)}%) since ${niceDate(prevSnapshot.taken_on)}</span>` : '';
-    const perf = DB.investments.filter(i => i.verification_status === 'verified' && Number(i.purchase_value) > 0);
-    const retGbp = perf.reduce((s, i) => s + toGbp(Number(i.current_value) - Number(i.purchase_value), i.currency), 0);
-    const costGbp = perf.reduce((s, i) => s + toGbp(Number(i.purchase_value), i.currency), 0);
-    const retPct = costGbp > 0 ? (retGbp / costGbp) * 100 : 0;
-    const retHtml = perf.length ? `<div class="net-return ${retGbp >= 0 ? 'pos' : 'neg'}">Invested growth (cost basis): ${retGbp >= 0 ? '↗' : '↘'} ${fmt(Math.abs(retGbp), 'GBP', 0)} (${retPct >= 0 ? '+' : ''}${retPct.toFixed(1)}%) all-time</div>` : '';
-    $('netWorthTotal').innerHTML = `<div class="net-label">Total net worth <span class="net-conv">converted to £ using ${FX.live ? `ECB rates · ${FX.date}` : 'cached rates (offline)'}</span></div><div class="net-value">${fmt(gbpTotal, 'GBP', 0)}${deltaHtml}</div>${retHtml}`;
-  }
-  
-  $('currencyGrid').replaceChildren();
-  [...currencies].forEach(c => {
-    const { cash, invested } = perCur[c];
-    const total = cash + invested;
-    
-    const prevCash = prevIn(c, true);
-    const prevInvested = prevIn(c, false);
-    const prevTotal = prevCash + prevInvested;
-    
-    const cashDelta = cash - prevCash;
-    const investedDelta = invested - prevInvested;
-    const totalDelta = total - prevTotal;
-    
-    const card = document.createElement('article');
-    card.className = 'currency-card' + (c === 'EUR' ? ' primary' : '');
-    card.innerHTML = `<div class="currency-head"><span class="cc-flag">${c}</span><span class="cc-name">${esc(c === 'EUR' ? 'Euro' : c === 'GBP' ? 'Pound sterling' : c)}</span></div><div class="cc-net">${fmt(total, c)}${prevSnapshot && totalDelta !== 0 ? ` <span class="cc-delta ${totalDelta >= 0 ? 'pos' : 'neg'}">${totalDelta >= 0 ? '↑' : '↓'}${fmt(Math.abs(totalDelta), c, 0)}</span>` : ''}<small>net worth</small></div><div class="cc-lines"><span>Cash & equivalents</span><b>${fmt(cash, c)}${prevSnapshot && cashDelta !== 0 ? ` <small class="${cashDelta >= 0 ? 'delta-pos' : 'delta-neg'}">${cashDelta >= 0 ? '+' : ''}${fmt(cashDelta, c, 0)}</small>` : ''}</b></div><div class="cc-lines"><span>Invested & pensions</span><b>${fmt(invested, c)}${prevSnapshot && investedDelta !== 0 ? ` <small class="${investedDelta >= 0 ? 'delta-pos' : 'delta-neg'}">${investedDelta >= 0 ? '+' : ''}${fmt(investedDelta, c, 0)}</small>` : ''}</b></div>`;
-    $('currencyGrid').append(card);
-  });
+  $('dashDate').textContent = longDate(s.taken_on);
+  $('dashWhen').textContent = `${daysAgo(s.taken_on)} · ${isLatest ? 'your latest snapshot' : `snapshot ${at + 1} of ${n}`}`;
+  $('dashLatest').hidden = isLatest;
 
-  const flagged = DB.accounts.filter(a => a.verification_status !== 'archived' && monthlyBuckets(a, projectMonths + 1).some(x => x.min < -0.005 || x.end < -0.005));
-  const flows = [...currencies].map(c => ({ c, ...currencyFlow(c, 90) }));
-  $('cashflowStrip').innerHTML = `<div class="summary-head"><h3>Next ${projectMonths} months</h3><span class="fx-note">Recurring payments & interest</span></div>` +
-    flows.map(f => `<div class="flow-line"><span>${f.c}</span><span class="in">+${fmt(f.in)} in</span><span class="out">−${fmt(f.out)} out</span><b>net ${fmt(f.net, f.c)}</b></div>`).join('') +
-    (flagged.length ? `<div class="flow-warn">⚠ ${flagged.length} account${flagged.length === 1 ? '' : 's'} could dip below zero in the next ${projectMonths} months — <button class="more" data-view="cashflow">see full projection</button></div>` : '');
+  const strip = $('dateStrip');
+  strip.innerHTML = all.map((x, i) => {
+    const d = parseDate(x.taken_on);
+    return `<button type="button" class="date-chip" data-date="${esc(x.taken_on)}" aria-label="${esc(longDate(x.taken_on))}"${i === at ? ' aria-current="date"' : ''}><b>${d.getDate()}</b><span>${d.toLocaleDateString('en-GB', { month: 'short' })}</span><small>${d.getFullYear()}</small></button>`;
+  }).join('');
+  strip.hidden = n < 2;
+  const chip = strip.children[at];
+  strip.scrollLeft = chip.offsetLeft - (strip.clientWidth - chip.offsetWidth) / 2;
 
-  renderAccountsList();
-  renderProvidersList();
+  const pct = before > 0 ? ` (${Math.abs((total - before) / before * 100).toFixed(1)}%)` : '';
+  $('dashTotal').innerHTML = `<div class="net-label">Net worth on ${esc(niceDate(s.taken_on))}</div>
+    <div class="net-value">${fmt(total, 'GBP', 0)}</div>
+    <div class="dash-change">${prev ? `${changeHtml(total - before, 'GBP', 0)}${pct} since ${esc(niceDate(prev.taken_on))}` : 'Your first snapshot'}</div>
+    <div class="dash-kinds">${Object.keys(KIND_LABELS).filter(k => s.items.some(i => i.kind === k)).map(k => `<div><span>${KIND_LABELS[k]}</span><b>${fmt(snapshotTotal(s, k), 'GBP', 0)}</b><small>${prev ? changeHtml(snapshotTotal(s, k) - snapshotTotal(prev, k), 'GBP', 0) : ''}</small></div>`).join('')}</div>
+    <div class="net-conv">In £ at ${s.rates.date ? `European Central Bank rates from ${esc(niceDate(s.rates.date))}` : 'approximate rates'}: £1 = €${Number(s.rates.eurPerGbp).toFixed(3)}, $${Number(s.rates.usdPerGbp).toFixed(3)}</div>`;
 
-  const drafts = DB.accounts.length + DB.investments.length
-    - DB.accounts.filter(a => a.verification_status === 'verified').length
-    - DB.investments.filter(i => i.verification_status === 'verified').length;
-  if (drafts) {
-    $('attentionCard').hidden = false;
-    $('attentionText').textContent = `${drafts} saved item${drafts === 1 ? '' : 's'} ${drafts === 1 ? 'is' : 'are'} not counted in your totals yet. Take a snapshot to confirm the balance${drafts === 1 ? '' : 's'}.`;
-  } else $('attentionCard').hidden = true;
+  renderNotices(s, isLatest);
+  $('chartPanel').hidden = n < 2;
+  if (n > 1) renderChart(at);
+
+  const { items, removed } = compareSnapshots(s, prev);
+  const old = new Map((prev ? prev.items : []).map(i => [i.entity_id, i]));
+  $('dashAccounts').innerHTML = `<table class="dash-table"><thead><tr><th>Account</th>${prev ? `<th class="num was">${esc(niceDate(prev.taken_on))}</th>` : ''}<th class="num now">${esc(niceDate(s.taken_on))}</th>${prev ? '<th class="num">Change</th>' : ''}</tr></thead>` +
+    Object.keys(KIND_LABELS).map(k => {
+      const rows = items.filter(i => i.kind === k);
+      if (!rows.length) return '';
+      return `<tbody><tr class="kind"><th colspan="${prev ? 4 : 2}">${KIND_LABELS[k]}</th></tr>${rows.map(i => {
+        const was = old.get(i.entity_id);
+        return `<tr><td><strong>${esc(i.name)}</strong><small>${esc(i.provider || '')}</small></td>${prev ? `<td class="num was">${was ? fmt(was.value, was.currency, 2) : '–'}</td>` : ''}<td class="num now">${fmt(i.value, i.currency, 2)}</td>${prev ? `<td class="num">${i.change === null ? '<span class="snap-same">new</span>' : changeHtml(i.change, i.currency)}</td>` : ''}</tr>`;
+      }).join('')}</tbody>`;
+    }).join('') + '</table>' +
+    (removed.length ? `<p class="snap-removed">In the ${esc(niceDate(prev.taken_on))} snapshot but not this one: ${removed.map(i => `${esc(i.name)} (${fmt(i.value, i.currency, 2)})`).join(', ')}</p>` : '');
+  $('dashEdit').onclick = () => openSnapshotForm(s.taken_on);
+  $('dashDelete').onclick = () => deleteSnapshot(s);
+
+  $('dashHistory').innerHTML = `<table class="dash-table"><thead><tr><th>Date</th><th class="num now">Net worth</th><th class="num">Change</th></tr></thead><tbody>${all.map((x, i) => `<tr${i === at ? ' class="on"' : ''}><td><button type="button" class="more" data-date="${esc(x.taken_on)}">${esc(niceDate(x.taken_on))}</button></td><td class="num now">${fmt(snapshotTotal(x), 'GBP', 0)}</td><td class="num">${i ? changeHtml(snapshotTotal(x) - snapshotTotal(all[i - 1]), 'GBP', 0) : '<span class="snap-same">first</span>'}</td></tr>`).reverse().join('')}</tbody></table>`;
 }
 
-function renderAccountsList() {
-  const list = $('accountsList');
-  list.replaceChildren();
-  const visible = DB.accounts.filter(a => a.verification_status !== 'archived');
-  if (!visible.length) { const e = document.createElement('p'); e.className = 'empty'; e.textContent = 'No bank accounts yet — add one under Accounts.'; list.append(e); return; }
-  visible.forEach(a => {
-    const row = document.createElement('div');
-    row.className = 'account-row clickable';
-    row.onclick = () => openAccountModal(a);
-    const logo = document.createElement('div'); logo.className = 'bank-logo'; logo.textContent = (a.institution || a.name).slice(0, 1).toUpperCase();
-    const copy = document.createElement('div'); copy.className = 'm-copy';
-    const name = document.createElement('strong'); name.textContent = a.name;
-    const small = document.createElement('small');
-    small.textContent = [a.institution, a.country, a.annual_interest_rate != null ? `${Number(a.annual_interest_rate).toFixed(2)}%${a.rate_type ? ' ' + a.rate_type : ''}` : null, a.verification_status === 'draft' ? 'Not counted yet' : null].filter(Boolean).join(' · ');
-    copy.append(name, small);
-    const bal = document.createElement('span'); bal.className = 'm-balance'; bal.textContent = fmt(a.balance, a.currency);
-    row.append(logo, copy, bal);
-    list.append(row);
-  });
+// Things that are about today, so they only show with the latest snapshot.
+function renderNotices(latest, isLatest) {
+  const box = $('dashNotices');
+  box.replaceChildren();
+  if (!isLatest) return;
+  const add = (text, action, run) => {
+    const el = document.createElement('div');
+    el.className = 'dash-notice';
+    el.append(Object.assign(document.createElement('span'), { textContent: text }), Object.assign(document.createElement('button'), { type: 'button', className: 'more', textContent: action, onclick: run }));
+    box.append(el);
+  };
+  const recorded = new Map(latest.items.map(i => [i.entity_id, i.value]));
+  const moved = snapshotRows().filter(r => recorded.get(r.row.id) !== Number(r.row[r.field])).length;
+  if (moved) add(`${moved} account${moved === 1 ? ' has' : 's have'} been added or changed since this snapshot.`, 'New snapshot →', () => openSnapshotForm());
+  const low = DB.accounts.filter(a => a.verification_status !== 'archived' && monthlyBuckets(a, projectMonths + 1).some(x => x.min < -0.005 || x.end < -0.005)).length;
+  if (low) add(`${low} account${low === 1 ? '' : 's'} could be below zero in the next ${projectMonths} months.`, 'See cash flow →', () => switchView('cashflow'));
 }
 
-function renderProvidersList() {
-  const list = $('providersList');
-  list.replaceChildren();
-  const rows = DB.investments.filter(i => i.verification_status !== 'archived');
-  if (!rows.length) { const e = document.createElement('p'); e.className = 'empty'; e.textContent = 'No investments or pensions yet — add them under Accounts.'; list.append(e); return; }
-  const groups = new Map();
-  rows.forEach(i => { const k = i.provider || '—'; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(i); });
-  groups.forEach((items, provider) => {
-    const sums = new Map();
-    items.forEach(i => sums.set(i.currency, (sums.get(i.currency) || 0) + Number(i.current_value)));
-    const total = [...sums].map(([c, v]) => fmt(v, c)).join(' + ');
-    const g = document.createElement('div'); g.className = 'provider-group';
-    g.innerHTML = `<div class="provider-head"><span class="provider-name">${esc(provider)}</span><small>${items.length} · ${esc(total)}</small></div>`;
-    const inner = document.createElement('div');
-    items.forEach(i => {
-      const r = document.createElement('div'); r.className = 'manage-row clickable';
-      r.onclick = () => openInvestmentModal(i);
-      const copy = document.createElement('div'); copy.className = 'm-copy';
-      const strong = document.createElement('strong'); strong.textContent = i.name;
-      const small = document.createElement('small'); small.textContent = `${i.account_type === 'pension' ? 'Pension' : 'Investment'} · ${i.market || '—'}${i.verification_status === 'draft' ? ' · Not counted yet' : ''}`;
-      copy.append(strong, small);
-      const bal = document.createElement('span'); bal.className = 'm-balance'; bal.innerHTML = `${fmt(i.current_value, i.currency)}${gainHtml(i)}`;
-      r.append(copy, bal);
-      inner.append(r);
-    });
-    g.append(inner);
-    list.append(g);
-  });
+function renderChart(at) {
+  const box = $('dashChart');
+  const W = box.clientWidth, H = 190, L = 52, R = 16, T = 14, B = 28;
+  if (!W) return;
+  const points = DB.snapshots.map(s => ({ date: s.taken_on, time: parseDate(s.taken_on).getTime(), value: snapshotTotal(s) }));
+  const first = points[0], last = points.at(-1);
+  const values = points.map(p => p.value);
+  const span = Math.max(...values) - Math.min(...values) || Math.abs(values[0]) * 0.1 || 1;
+  const rough = span / 2, mag = 10 ** Math.floor(Math.log10(rough));
+  const step = [1, 2, 5, 10].map(m => m * mag).find(m => m >= rough);
+  const lo = Math.floor(Math.min(...values) / step) * step, hi = Math.max(Math.ceil(Math.max(...values) / step) * step, lo + step);
+  const x = t => L + (t - first.time) / (last.time - first.time) * (W - L - R);
+  const y = v => T + (hi - v) / (hi - lo) * (H - T - B);
+  const compact = v => `${v < 0 ? '−' : ''}£${new Intl.NumberFormat('en-GB', { notation: 'compact', maximumFractionDigits: 2 }).format(Math.abs(v))}`;
+  const ticks = [];
+  for (let k = 0; lo + k * step <= hi + step / 1000; k++) ticks.push(lo + k * step);
+  const sel = points[at], sx = x(sel.time);
+  const labels = [[first, 'start'], [last, 'end']];
+  if (sx - L > 120 && W - R - sx > 120) labels.push([sel, 'middle']);
+  box.innerHTML = `<svg width="${W}" height="${H}" role="img" aria-label="Net worth from ${esc(niceDate(first.date))} to ${esc(niceDate(last.date))}. The same figures are in the table of all snapshots.">
+      ${ticks.map(v => `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${compact(v)}</text>`).join('')}
+      <line class="cursor" x1="${sx}" x2="${sx}" y1="${T}" y2="${H - B}"/>
+      <polyline points="${points.map(p => `${x(p.time)},${y(p.value)}`).join(' ')}"/>
+      ${points.map((p, i) => i === at || points.length <= 24 ? `<circle cx="${x(p.time)}" cy="${y(p.value)}" r="${i === at ? 6 : 4}"${i === at ? ' class="on"' : ''}/>` : '').join('')}
+      ${labels.map(([p, anchor]) => `<text x="${anchor === 'start' ? L : anchor === 'end' ? W - R : x(p.time)}" y="${H - 6}" text-anchor="${anchor}"${p === sel ? ' class="on"' : ''}>${esc(niceDate(p.date))}</text>`).join('')}
+    </svg><div class="chart-tip" hidden></div>`;
+  const tip = box.querySelector('.chart-tip'), cursor = box.querySelector('.cursor');
+  const nearest = e => { const px = e.clientX - box.getBoundingClientRect().left; return points.reduce((a, p) => Math.abs(x(p.time) - px) < Math.abs(x(a.time) - px) ? p : a); };
+  box.onpointermove = e => {
+    const p = nearest(e);
+    tip.hidden = false;
+    tip.innerHTML = `<b>${fmt(p.value, 'GBP', 0)}</b><span>${esc(niceDate(p.date))}</span>`;
+    tip.style.left = `${Math.min(Math.max(x(p.time), 60), W - 60)}px`;
+    cursor.setAttribute('x1', x(p.time)); cursor.setAttribute('x2', x(p.time));
+  };
+  box.onpointerleave = () => { tip.hidden = true; cursor.setAttribute('x1', sx); cursor.setAttribute('x2', sx); };
+  box.onclick = e => viewSnapshot(nearest(e).date);
 }
 
 /* ----------------------------------------------------------- cashflow */
@@ -529,10 +525,7 @@ function renderCashflow() {
   });
 }
 
-/* ---------------------------------------------------------- snapshots */
-
-const niceDate = d => parseDate(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-const changeHtml = (n, currency) => Math.abs(n) < 0.005 ? '<span class="snap-same">no change</span>' : `<span class="${n > 0 ? 'delta-pos' : 'delta-neg'}">${n > 0 ? '+' : '−'}${fmt(Math.abs(n), currency, 2)}</span>`;
+/* ----------------------------------------------------- snapshot form */
 
 // Everything a snapshot covers, in the order it is shown.
 function snapshotRows() {
@@ -545,71 +538,114 @@ function snapshotRows() {
   ];
 }
 
-function openSnapshotForm() {
-  if (!snapshotsLoaded) return toast('Your snapshots have not loaded. Check your connection and reload the page.');
-  if (!snapshotRows().length) { switchView('manage'); return toast('Add your accounts here first, then take a snapshot.'); }
-  switchView('snapshots');
-  if ($('snapForm').hidden) {
-    $('snapFields').replaceChildren();
-    $('snapForm').hidden = false;
-    renderSnapshotForm();
-  }
-  $('snapForm').scrollIntoView({ block: 'start' });
+// The rows of the form for one date, each with the value it starts from.
+function snapshotFormRows(date) {
+  const existing = DB.snapshots.find(s => s.taken_on === date);
+  const before = DB.snapshots.filter(s => s.taken_on < date).at(-1);
+  const isNewest = !DB.snapshots.some(s => s.taken_on > date);
+  const inSnapshot = (s, id) => s && s.items.find(i => i.entity_id === id);
+  const live = snapshotRows();
+  const ids = new Set(live.map(r => r.row.id));
+  // Accounts deleted since then stay in the snapshot when it is edited.
+  const gone = (existing ? existing.items : []).filter(i => !ids.has(i.entity_id))
+    .map(i => ({ row: { id: i.entity_id, name: i.name, currency: i.currency }, table: null, kind: i.kind, provider: i.provider }));
+  const order = Object.keys(KIND_LABELS);
+  const rows = [...live, ...gone].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind)).map(r => {
+    const saved = inSnapshot(existing, r.row.id), last = inSnapshot(before, r.row.id);
+    const useLive = r.table && (date === todayISO() || (isNewest && !existing));
+    return { ...r, saved, last, start: useLive ? Number(r.row[r.field]) : existing ? saved?.value : last?.value };
+  });
+  return { rows, existing, before, isNewest };
 }
 
-function closeSnapshotForm() {
-  $('snapForm').hidden = true;
+function openSnapshotForm(date = todayISO()) {
+  if (!snapshotsLoaded) return toast('Your snapshots have not loaded. Check your connection and reload the page.');
+  if (!snapshotRows().length && !DB.snapshots.length) { switchView('manage'); return toast('Add your accounts here first, then take a snapshot.'); }
   $('snapFields').replaceChildren();
+  $('snapDate').max = todayISO();
+  $('snapDate').value = date;
+  switchView('snapshot');
+  renderSnapshotForm();
+  window.scrollTo(0, 0);
 }
 
 function renderSnapshotForm() {
-  const rows = snapshotRows();
-  if (!rows.length) return closeSnapshotForm();
-  // Keep what has been typed so far if the accounts are reloaded while the form is open.
+  const date = $('snapDate').value;
+  const valid = !!date && date <= todayISO();
+  $('snapSave').disabled = !valid;
+  if (!valid) { $('snapHint').textContent = 'Choose today or an earlier date.'; return; }
+  // Keep what has been typed so far when the date changes or the accounts are reloaded.
   const typed = new Map([...$('snapFields').querySelectorAll('input')].filter(i => i.value !== i.defaultValue).map(i => [i.dataset.id, i.value]));
-  const headings = { account: 'Bank accounts', investment: 'Investments', pension: 'Pensions' };
-  $('snapFields').innerHTML = rows.map(({ row, kind, field, provider }, i) => `${i && rows[i - 1].kind === kind ? '' : `<h3 class="snap-group">${headings[kind]}</h3>`}
-    <label class="snap-field"><span class="m-copy"><strong>${esc(row.name)}</strong><small>${esc(provider || '')}</small></span>
-      <span class="snap-input"><span>${esc(sym(row.currency))}</span><input type="number" step="any" required data-id="${esc(row.id)}" value="${esc(row[field])}" /></span></label>`).join('');
+  const { rows, existing, before, isNewest } = snapshotFormRows(date);
+  const past = date < todayISO();
+  $('snapFields').innerHTML = rows.map(({ row, kind, provider, last, start }, i) => `${i && rows[i - 1].kind === kind ? '' : `<h3 class="snap-group">${KIND_LABELS[kind]}</h3>`}
+    <label class="snap-field"><span class="m-copy"><strong>${esc(row.name)}</strong><small>${esc([provider, last && `${fmt(last.value, last.currency, 2)} on ${niceDate(before.taken_on)}`].filter(Boolean).join(' · '))}</small></span>
+      <span class="snap-input"><span>${esc(sym(row.currency))}</span><input type="number" step="any"${past ? '' : ' required'} data-id="${esc(row.id)}" value="${esc(start)}" /></span></label>`).join('');
   $('snapFields').querySelectorAll('input').forEach(i => { if (typed.has(i.dataset.id)) i.value = typed.get(i.dataset.id); });
-  const today = DB.snapshots.some(s => s.taken_on === todayISO());
-  $('snapHint').textContent = `These are your latest balances. Change the ones that moved, then save.${today ? ' You already took a snapshot today, so saving updates it.' : ''}`;
-  $('snapSave').textContent = today ? 'Update today’s snapshot' : 'Save snapshot';
+  $('snapTitle').textContent = `${existing ? 'Edit' : 'New'} snapshot`;
+  $('snapHint').textContent = [
+    existing ? `You already have a snapshot for ${longDate(date)}. Saving updates it.` : before || !past ? 'Change the balances that moved, then save.' : 'Enter what was in each account on this date.',
+    past ? 'Leave an account blank if you did not have it then.' : '',
+    isNewest ? '' : 'This is an earlier date, so your current balances stay as they are.'
+  ].filter(Boolean).join(' ');
+  $('snapSave').textContent = `Save for ${niceDate(date)}`;
   renderSnapshotFormTotal();
 }
 
 function readSnapshotForm() {
   const inputs = new Map([...$('snapFields').querySelectorAll('input')].map(i => [i.dataset.id, i]));
-  return snapshotRows().map(r => ({ ...r, value: inputs.get(r.row.id)?.valueAsNumber ?? NaN }));
+  const form = snapshotFormRows($('snapDate').value);
+  return { ...form, rows: form.rows.map(r => { const i = inputs.get(r.row.id); return { ...r, value: i ? i.valueAsNumber : NaN, bad: !i || i.validity.badInput }; }) };
 }
 
 function renderSnapshotFormTotal() {
-  const total = readSnapshotForm().reduce((s, r) => s + toGbp(r.value || 0, r.row.currency), 0);
-  $('snapTotal').textContent = fmt(total, 'GBP', 0);
+  if (!$('snapDate').value) return;
+  const { rows, existing } = readSnapshotForm();
+  const rates = existing && existing.taken_on !== todayISO() ? existing.rates : FX;
+  $('snapTotal').textContent = fmt(rows.reduce((s, r) => s + convertToGbp(r.value || 0, r.row.currency, rates), 0), 'GBP', 0);
+}
+
+// Past snapshots use the exchange rates of their own day.
+async function ratesFor(date, existing) {
+  if (date === todayISO()) await loadRate();
+  else if (existing) return existing.rates;
+  else {
+    try {
+      const r = await (await fetch(`https://api.frankfurter.app/${date}?from=GBP&to=EUR,USD`)).json();
+      if (r.rates.EUR && r.rates.USD) return { eurPerGbp: r.rates.EUR, usdPerGbp: r.rates.USD, date: r.date };
+    } catch { /* offline: use the current rates, marked as approximate */ }
+    return { eurPerGbp: FX.eurPerGbp, usdPerGbp: FX.usdPerGbp, date: null };
+  }
+  return { eurPerGbp: FX.eurPerGbp, usdPerGbp: FX.usdPerGbp, date: FX.date };
 }
 
 async function saveSnapshot(event) {
   event.preventDefault();
   const btn = $('snapSave');
   if (btn.disabled) return;
-  const rows = readSnapshotForm();
-  if (rows.some(r => !Number.isFinite(r.value))) return toast('Enter a value for every account. Use 0 if it is empty.');
+  const date = $('snapDate').value, today = todayISO();
+  const { rows, existing, isNewest } = readSnapshotForm();
+  if (rows.some(r => r.bad)) return toast('One of the balances is not a number.');
+  if (date === today && rows.some(r => !Number.isFinite(r.value))) return toast('Enter a value for every account. Use 0 if it is empty.');
+  const filled = rows.filter(r => Number.isFinite(r.value));
+  if (!filled.length) return toast('Enter at least one balance.');
   btn.disabled = true;
   try {
-    await loadRate();
-    const today = todayISO();
-    const existing = DB.snapshots.find(s => s.taken_on === today);
+    const now = new Date().toISOString();
     const ops = [{ op: 'set', table: 'snapshots', id: existing ? existing.id : dbNewId('snapshots'), data: {
-      taken_on: today,
-      created_at: new Date().toISOString(),
-      rates: { eurPerGbp: FX.eurPerGbp, usdPerGbp: FX.usdPerGbp, date: FX.date },
-      items: rows.map(({ row, kind, provider, value }) => ({ entity_id: row.id, kind, name: row.name, provider: provider || null, currency: row.currency, value, interest_rate: row.annual_interest_rate ?? null }))
+      taken_on: date,
+      created_at: existing?.created_at || now,
+      rates: await ratesFor(date, existing),
+      items: filled.map(({ row, kind, provider, saved, value }) => saved && date !== today ? { ...saved, value }
+        : { entity_id: row.id, kind, name: row.name, provider: provider || null, currency: row.currency, value, interest_rate: row.annual_interest_rate ?? null })
     } }];
-    // The snapshot becomes the current balances, in the same write so the two can never disagree.
-    rows.forEach(({ row, table, field, value }) => {
+    // The newest snapshot also becomes the current balances, in the same write, unless a balance was edited after that date.
+    if (isNewest) filled.filter(r => r.table).forEach(({ row, table, field, value }) => {
+      const type = table === 'accounts' ? 'account' : 'investment';
+      if (date !== today && latestValuation(type, row.id)?.recorded_on > date) return;
       const changed = Number(row[field]) !== value;
       if (changed || row.verification_status !== 'verified') ops.push({ op: 'update', table, id: row.id, data: { [field]: value, verification_status: 'verified' } });
-      if (changed) ops.push({ op: 'set', table: 'valuations', id: dbNewId('valuations'), data: { entity_type: table === 'accounts' ? 'account' : 'investment', entity_id: row.id, value, recorded_on: today, created_at: new Date().toISOString() } });
+      if (changed) ops.push({ op: 'set', table: 'valuations', id: dbNewId('valuations'), data: { entity_type: type, entity_id: row.id, value, recorded_on: date, created_at: now } });
     });
     await dbCommit(ops);
   } catch (err) {
@@ -617,13 +653,15 @@ async function saveSnapshot(event) {
   } finally {
     btn.disabled = false;
   }
-  closeSnapshotForm();
-  toast('Snapshot saved.');
+  $('snapFields').replaceChildren();
+  toast(`Snapshot saved for ${niceDate(date)}.`);
   await refresh();
+  viewedDate = date;
+  switchView('overview');
 }
 
 async function deleteSnapshot(snapshot) {
-  if (!confirm(`Delete the snapshot from ${niceDate(snapshot.taken_on)}? Your current balances stay as they are. This cannot be undone.`)) return;
+  if (!confirm(`Delete the snapshot from ${niceDate(snapshot.taken_on)}? Your current balances and other snapshots stay as they are. This cannot be undone.`)) return;
   try {
     await dbDelete('snapshots', snapshot.id);
   } catch (err) {
@@ -646,38 +684,6 @@ async function copySnapshots() {
     toast('Copied. Paste it into any AI chat.');
   } catch {
     toast('Your browser blocked copying. Use Download instead.');
-  }
-}
-
-function renderSnapshotCard() {
-  const latest = DB.snapshots.at(-1);
-  $('snapCardTitle').textContent = latest ? `Last snapshot: ${niceDate(latest.taken_on)}` : 'Take your first snapshot';
-  $('snapCardText').textContent = latest
-    ? 'Take a new one whenever you like, or download your snapshots to ask any AI for advice.'
-    : 'Record what is in each account today. You can then download it and ask any AI for advice.';
-  $('snapCardDownload').hidden = !latest;
-}
-
-function renderSnapshots() {
-  if (!$('snapForm').hidden) renderSnapshotForm();
-  $('snapDownloadPanel').hidden = !DB.snapshots.length;
-  const list = $('snapHistory');
-  list.replaceChildren();
-  if (!DB.snapshots.length) {
-    list.append(Object.assign(document.createElement('p'), { className: 'empty', textContent: snapshotsLoaded ? 'No snapshots yet.' : 'Your snapshots could not be loaded.' }));
-    return;
-  }
-  for (let n = DB.snapshots.length - 1; n >= 0; n--) {
-    const s = DB.snapshots[n], prev = DB.snapshots[n - 1];
-    const { items, removed } = compareSnapshots(s, prev);
-    const el = document.createElement('details');
-    el.className = 'snap-item';
-    el.innerHTML = `<summary><strong>${niceDate(s.taken_on)}</strong><span class="snap-change">${prev ? changeHtml(snapshotTotal(s) - snapshotTotal(prev), 'GBP') : 'first snapshot'}</span><b>${fmt(snapshotTotal(s), 'GBP', 0)}</b></summary>
-      ${items.map(i => `<div class="snap-line"><span class="m-copy"><strong>${esc(i.name)}</strong><small>${esc(i.provider || '')}</small></span><span class="snap-change">${!prev ? '' : i.change === null ? 'new' : changeHtml(i.change, i.currency)}</span><b>${fmt(i.value, i.currency, 2)}</b></div>`).join('')}
-      ${removed.length ? `<p class="snap-removed">No longer included: ${removed.map(i => `${esc(i.name)} (${fmt(i.value, i.currency, 2)})`).join(', ')}</p>` : ''}
-      <div class="m-actions"><button class="delete" type="button">Delete snapshot</button></div>`;
-    el.querySelector('.delete').onclick = () => deleteSnapshot(s);
-    list.append(el);
   }
 }
 
@@ -759,12 +765,13 @@ function renderManageGrouped(containerId, rows) {
 
 /* -------------------------------------------------------------- views */
 
-const VIEWS = { overview: 'Overview', snapshots: 'Snapshots', cashflow: 'Cash flow', manage: 'Accounts' };
+const VIEWS = { overview: 'Overview', snapshot: 'Snapshot', cashflow: 'Cash flow', manage: 'Accounts' };
 
 function switchView(view) {
   Object.keys(VIEWS).forEach(v => { $('view-' + v).hidden = v !== view; });
   document.querySelectorAll('[data-view]').forEach(el => el.classList.toggle('active', el.getAttribute('data-view') === view));
   $('viewTitle').textContent = VIEWS[view];
+  if (view === 'overview') renderOverview();
 }
 
 /* ------------------------------------------------------------- modals */
@@ -974,7 +981,7 @@ function render() {
   renderOverview();
   renderCashflow();
   renderManage();
-  renderSnapshots();
+  if (!$('view-snapshot').hidden) renderSnapshotForm();
 }
 
 /* ---------------------------------------------------------------- init */
@@ -1011,12 +1018,17 @@ $('btnAddAccount').onclick = () => openAccountModal();
 $('btnAddInvestment').onclick = () => { modalAddKind = 'investment'; openInvestmentModal(); };
 $('btnAddPension').onclick = () => { modalAddKind = 'pension'; openInvestmentModal(); };
 $('btnAddRecurring').onclick = () => openRecurringModal();
-document.querySelectorAll('[data-new-snapshot]').forEach(b => b.onclick = openSnapshotForm);
+document.querySelectorAll('[data-new-snapshot]').forEach(b => b.onclick = () => openSnapshotForm());
 document.querySelectorAll('[data-download-snapshot]').forEach(b => b.onclick = downloadSnapshots);
 $('btnCopySnapshot').onclick = copySnapshots;
 $('snapFields').addEventListener('input', renderSnapshotFormTotal);
 $('snapForm').onsubmit = saveSnapshot;
-$('snapCancel').onclick = closeSnapshotForm;
+$('snapDate').onchange = renderSnapshotForm;
+$('snapCancel').onclick = () => switchView('overview');
+$('dashLatest').onclick = () => viewSnapshot(null);
+['dateStrip', 'dashHistory'].forEach(id => $(id).addEventListener('click', e => { const b = e.target.closest('[data-date]'); if (b) viewSnapshot(b.dataset.date); }));
+let chartWidth = 0;
+new ResizeObserver(([e]) => { if (e.contentRect.width !== chartWidth) { chartWidth = e.contentRect.width; if (chartWidth && DB.snapshots.length > 1) renderOverview(); } }).observe($('dashChart'));
 $('resetPassword').onclick = passwordResetRequestGate;
 $('signOut').onclick = async () => { await signOut(auth); window.location.reload(); };
 

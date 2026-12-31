@@ -34,16 +34,12 @@ The current static prototype shows these; they are **not** part of v1 and should
 
 ### 1. Overview
 
-- Total net worth **split by currency** for detail.
-  - Show GBP total and EUR total side by side (e.g. "€34,210 · £18,450").
-  - Show a **single combined total in GBP**, converting the other currencies at the **latest ECB reference rate** (e.g. "£32,050"), clearly labelled as converted.
-  - Show a **live reference rate** (e.g. "£1 = €1.132") so the combined picture can be eyeballed.
-- Cash & equivalents per currency, driven only by **verified** accounts.
-- Invested total per currency, driven only by **verified** investments **and** pensions.
-- List of bank accounts with balances and their currency.
-- Quick action: **Transfer money** between own accounts.
-- Cash-flow summary strip: projected net movement for the next 3 months per currency, with any flagged pressure.
-- No static/placeholder persona or fake figures — the dashboard must render only real user data.
+- Organised by **snapshot date**. The date on screen is the largest thing on the page, with how long ago it was.
+- A strip of dates, the net worth chart and the table of all snapshots each switch the whole page to that date.
+- For the chosen date: net worth in GBP, the split between bank accounts, investments and pensions, and every account in its own currency next to its value on the previous snapshot date.
+- With the latest snapshot only: a notice when accounts have changed since it was taken, and when the cash flow projection goes below zero.
+- Download or copy all snapshots for an AI chat.
+- No placeholder figures. Without snapshots, the page asks for the first one.
 
 ### 2. Cash flow
 
@@ -79,11 +75,12 @@ The current static prototype shows these; they are **not** part of v1 and should
 
 ### 6. Snapshots
 
-- **New snapshot** lists every bank account, investment and pension, filled in with the latest balances. Only the ones that moved need changing. Every account needs a value.
-- Saving is all or nothing. It stores the snapshot, updates the current balances and adds changed ones to the `valuations` log.
-- One snapshot per day: saving again on the same day updates it.
+- **New snapshot** lists every bank account, investment and pension, filled in with the latest balances. Only the ones that moved need changing. The date can be today or earlier.
+- Saving is all or nothing. It stores the snapshot. If it is the newest one, it also updates the current balances and adds changed ones to the `valuations` log.
+- One snapshot per date: saving the same date again updates it. Accounts can be left blank on past dates, never on today's.
+- Past dates use the ECB rates of that day.
 - Each snapshot keeps its own exchange rates and account names, so later edits, deletions and rate changes never alter it.
-- History shows net worth and each account with the change since the snapshot before. A snapshot can be deleted; current balances stay.
+- A snapshot can be edited or deleted; current balances stay.
 - **Download snapshots** (Markdown) or **Copy text** gives a file for any AI chat: latest balances, totals, changes, all past snapshots, and values logged before the first snapshot. Account numbers typed into names are taken out. The app sends nothing to an AI provider.
 
 ## 6d. Data backup
