@@ -153,6 +153,41 @@ async function exportBackup() {
   if (!total) return toast('Nothing to back up yet — add some data first.');
   downloadFile(JSON.stringify(dump, null, 2), `happywallet-backup-${todayISO()}.json`, 'application/json');
   toast(`Backup downloaded (${total} records).`);
+  return true;
+}
+
+function openFreshModal() {
+  $('freshGo').disabled = true;
+  $('freshPayments').checked = true;
+  openModal('freshModal');
+}
+
+// Clears the history but keeps every account. Safe to run again if it stops part-way.
+async function startFresh() {
+  const buttons = [$('freshGo'), $('freshBackup')];
+  buttons.forEach(b => { b.disabled = true; });
+  try {
+    const clear = ['snapshots', 'valuations', 'transactions', 'hw_categories', ...($('freshPayments').checked ? ['recurring'] : [])];
+    for (const t of clear) await dbBulkDelete(t, (await dbList(t)).map(r => r.id));
+    // An empty balance (not 0) makes the first new snapshot ask for every value.
+    const ops = [
+      ...(await dbList('accounts')).map(r => ({ op: 'update', table: 'accounts', id: r.id, data: { balance: null } })),
+      ...(await dbList('investments')).map(r => ({ op: 'update', table: 'investments', id: r.id, data: { current_value: null } }))
+    ];
+    if (ops.length) await dbCommit(ops);
+    localStorage.removeItem('hw_snapshots');
+  } catch (err) {
+    await refresh().catch(() => {});
+    $('freshGo').disabled = false;
+    return toast(`This stopped before it finished. Press the button again to finish it. ${err.message || err}`);
+  } finally {
+    $('freshBackup').disabled = false;
+  }
+  closeModal('freshModal');
+  viewedDate = null;
+  await refresh();
+  switchView('overview');
+  toast('Done. Your accounts are still here, ready for a first snapshot.');
 }
 
 async function importBackup() {
@@ -214,7 +249,7 @@ function latestValuation(type, id) {
 
 function investmentGain(inv) {
   const cost = Number(inv.purchase_value);
-  if (!Number.isFinite(cost) || cost <= 0) return { has: false };
+  if (!Number.isFinite(cost) || cost <= 0 || inv.current_value == null) return { has: false };
   const gain = Number(inv.current_value) - cost;
   return { has: true, gain, pct: (gain / cost) * 100 };
 }
@@ -553,7 +588,7 @@ function snapshotFormRows(date) {
   const rows = [...live, ...gone].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind)).map(r => {
     const saved = inSnapshot(existing, r.row.id), last = inSnapshot(before, r.row.id);
     const useLive = r.table && (date === todayISO() || (isNewest && !existing));
-    return { ...r, saved, last, start: useLive ? Number(r.row[r.field]) : existing ? saved?.value : last?.value };
+    return { ...r, saved, last, start: useLive ? r.row[r.field] ?? undefined : existing ? saved?.value : last?.value };
   });
   return { rows, existing, before, isNewest };
 }
@@ -643,7 +678,7 @@ async function saveSnapshot(event) {
     if (isNewest) filled.filter(r => r.table).forEach(({ row, table, field, value }) => {
       const type = table === 'accounts' ? 'account' : 'investment';
       if (date !== today && latestValuation(type, row.id)?.recorded_on > date) return;
-      const changed = Number(row[field]) !== value;
+      const changed = row[field] == null || Number(row[field]) !== value;
       if (changed || row.verification_status !== 'verified') ops.push({ op: 'update', table, id: row.id, data: { [field]: value, verification_status: 'verified' } });
       if (changed) ops.push({ op: 'set', table: 'valuations', id: dbNewId('valuations'), data: { entity_type: type, entity_id: row.id, value, recorded_on: date, created_at: now } });
     });
@@ -778,7 +813,7 @@ function switchView(view) {
 
 function openModal(id) { $(id).classList.add('show'); $(id).setAttribute('aria-hidden', 'false'); }
 function closeModal(id) { $(id).classList.remove('show'); $(id).setAttribute('aria-hidden', 'true'); }
-function closeAllModals() { ['accountModal', 'investmentModal', 'recurringModal'].forEach(closeModal); }
+function closeAllModals() { ['accountModal', 'investmentModal', 'recurringModal', 'freshModal'].forEach(closeModal); }
 
 function accountOptions(selectedId) {
   return DB.accounts.filter(a => a.verification_status !== 'archived')
@@ -1011,6 +1046,9 @@ document.querySelectorAll('[data-view]').forEach(el => el.onclick = e => {
 });
 
 $('btnExportBackup').onclick = exportBackup;
+$('btnStartFresh').onclick = openFreshModal;
+$('freshBackup').onclick = async () => { if (await exportBackup() === true) $('freshGo').disabled = false; };
+$('freshGo').onclick = startFresh;
 $('btnRestoreBackup').onclick = importBackup;
 
 document.querySelectorAll('.manage-tabs button').forEach(b => b.onclick = () => switchManageTab(b.dataset.tab));

@@ -144,6 +144,10 @@
                 <span class="more-icon">⇧</span>
                 <div><h3>Restore data</h3><p>Load a backup file. It replaces your current data on every device, after you confirm.</p></div>
               </button>
+              <button class="more-card" id="btnStartFresh" type="button">
+                <span class="more-icon">↺</span>
+                <div><h3>Start fresh</h3><p>Delete your history and balances, and keep your list of accounts. You download a backup first.</p></div>
+              </button>
             </div>
           </div>
         </section>
@@ -196,6 +200,17 @@
         </div>
         <button class="save-button" id="saveInvestment">Save</button>
       </div>
+    </section></div>
+
+    <!-- Start fresh modal -->
+    <div class="modal-backdrop" id="freshModal" aria-hidden="true"><section class="modal fresh" role="dialog" aria-modal="true" aria-labelledby="freshTitle">
+      <button class="close" data-close="freshModal" aria-label="Close">×</button>
+      <h2 id="freshTitle">Start fresh</h2>
+      <p><b>Stays:</b> every bank account, investment and pension, with its name, provider, currency, interest rate and purchase details.</p>
+      <p><b>Deleted:</b> all snapshots, every balance and its past values, and the old imported transactions and categories.</p>
+      <label><input id="freshPayments" type="checkbox" checked /> Also delete my Cash flow payments</label>
+      <p>This changes every device and cannot be undone, except by restoring the backup.</p>
+      <div class="snap-actions"><button class="save-button" id="freshBackup" type="button">1. Download backup</button><button class="ghost-button danger" id="freshGo" type="button" disabled>2. Delete and start fresh</button></div>
     </section></div>
 
     <!-- Recurring payment modal (add + edit) -->
