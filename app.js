@@ -10,8 +10,6 @@ const fmt = (v, c, dec = 0) => {
 };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
 const startOfToday = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; };
-const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
-const daysInMonth = d => new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
 const parseDate = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
 const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const todayISO = () => iso(new Date());
@@ -22,13 +20,11 @@ const toast = message => {
   setTimeout(() => el.remove(), 5000);
 };
 
-const DB = { accounts: [], investments: [], recurring: [], valuations: [], snapshots: [] };
+const DB = { accounts: [], investments: [], valuations: [], snapshots: [] };
 let snapshotsLoaded = false;
 const FX = { eurPerGbp: 1.132, usdPerGbp: 1.28, date: null, live: false };
-const projectMonths = 3;
 let modalAddKind = 'investment';
 let editing = { kind: null, id: null, row: null };
-let manageTab = 'accounts';
 
 /* ------------------------------------------------------------------ auth */
 
@@ -47,9 +43,9 @@ function friendlyAuthError(err) {
   return map[code] || (err && err.message) || 'Could not complete that action.';
 }
 
-function authGate(setup = false) {
-  document.body.insertAdjacentHTML('beforeend', `<div class="auth-screen"><section class="auth-card"><a class="brand" href="#"><span class="brand-mark">H</span><span>Happy Wallet</span></a>${setup ? '<div class="setup-warning">Set your Firebase config in <code>config.js</code> to enable private, cross-device storage.</div>' : ''}<p class="eyebrow">PRIVATE PERSONAL FINANCE</p><h1>Your money. Your private space.</h1><p>Sign in to securely save your data and access it from your phone or computer.</p><form id="authForm"><label>Email address<input type="email" id="authEmail" autocomplete="email" required placeholder="you@example.com"></label><label>Password<input type="password" id="authPassword" autocomplete="current-password" required placeholder="At least 8 characters"></label><button class="save-button" type="submit">Sign in</button></form><button class="auth-switch" id="authSwitch">New here? Create a private account</button><button class="auth-switch" id="authForgot" type="button">Forgot your password?</button><small>Happy Wallet never shares or sells your financial data.</small></section></div>`);
-  if (setup) return;
+function authGate() {
+  document.querySelector('.auth-screen')?.remove();
+  document.body.insertAdjacentHTML('beforeend', `<div class="auth-screen"><section class="auth-card"><a class="brand" href="#"><span class="brand-mark">H</span><span>Happy Wallet</span></a><p class="eyebrow">PRIVATE PERSONAL FINANCE</p><h1>Your money. Your private space.</h1><p>Sign in to securely save your data and access it from your phone or computer.</p><form id="authForm"><label>Email address<input type="email" id="authEmail" autocomplete="email" required placeholder="you@example.com"></label><label>Password<input type="password" id="authPassword" autocomplete="current-password" required placeholder="At least 8 characters"></label><button class="save-button" type="submit">Sign in</button></form><button class="auth-switch" id="authSwitch">New here? Create a private account</button><button class="auth-switch" id="authForgot" type="button">Forgot your password?</button><small>Happy Wallet never shares or sells your financial data.</small></section></div>`);
   let signUp = false;
   $('authSwitch').onclick = () => {
     signUp = !signUp;
@@ -120,7 +116,7 @@ async function loadRate() {
 }
 
 async function fetchAll() {
-  [DB.accounts, DB.investments, DB.recurring, DB.valuations] = await Promise.all(['accounts', 'investments', 'recurring', 'valuations'].map(dbList));
+  [DB.accounts, DB.investments, DB.valuations] = await Promise.all(['accounts', 'investments', 'valuations'].map(dbList));
   try {
     DB.snapshots = await dbList('snapshots');
     snapshotsLoaded = true;
@@ -141,7 +137,7 @@ function downloadFile(text, name, type) {
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
-// Reads every table fresh, including the imported transactions and categories the app no longer shows.
+// Reads every table fresh, including what the app no longer shows: imported transactions, categories and Cash flow payments.
 async function exportBackup() {
   const dump = { app: 'happywallet', version: 1, exportedAt: new Date().toISOString(), source: 'backup export' };
   try {
@@ -158,7 +154,6 @@ async function exportBackup() {
 
 function openFreshModal() {
   $('freshGo').disabled = true;
-  $('freshPayments').checked = true;
   openModal('freshModal');
 }
 
@@ -167,8 +162,7 @@ async function startFresh() {
   const buttons = [$('freshGo'), $('freshBackup')];
   buttons.forEach(b => { b.disabled = true; });
   try {
-    const clear = ['snapshots', 'valuations', 'transactions', 'hw_categories', ...($('freshPayments').checked ? ['recurring'] : [])];
-    for (const t of clear) await dbBulkDelete(t, (await dbList(t)).map(r => r.id));
+    for (const t of BACKUP_TABLES.filter(t => t !== 'accounts' && t !== 'investments')) await dbBulkDelete(t, (await dbList(t)).map(r => r.id));
     // An empty balance (not 0) makes the first new snapshot ask for every value.
     const ops = [
       ...(await dbList('accounts')).map(r => ({ op: 'update', table: 'accounts', id: r.id, data: { balance: null } })),
@@ -272,96 +266,6 @@ async function recordValuation(type, entityId, value, recordedOn) {
 
 async function refresh() { await Promise.all([loadRate(), fetchAll()]); render(); }
 
-/* ------------------------------------------------------- projections */
-
-function occurrencesBetween(item, from, days) {
-  const out = [];
-  const end = addDays(from, days).getTime();
-  const f = item.frequency;
-  if (f === 'custom') {
-    if (item.next_due_date) { const d = parseDate(item.next_due_date); if (d >= from && d.getTime() < end) out.push(d); }
-    return out;
-  }
-  if (f === 'monthly') {
-    const anchor = item.day_of_month || (item.next_due_date ? Number(item.next_due_date.slice(8, 10)) : 1);
-    if (!anchor) return out;
-    for (let k = 0; k < days; k++) { const d = addDays(from, k); if (Math.min(anchor, daysInMonth(d)) === d.getDate()) out.push(d); }
-    return out;
-  }
-  const seed = item.next_due_date ? parseDate(item.next_due_date) : null;
-  if (!seed) return out;
-  const step = f === 'weekly' ? 7 : f === 'yearly' ? 365 : 0;
-  if (!step) return out;
-  let t = new Date(seed);
-  while (t.getTime() < end) { if (t >= from) out.push(new Date(t)); t = addDays(t, step); }
-  return out;
-}
-
-function interestEvents(account, from, days) {
-  const out = [];
-  const pct = Number(account.annual_interest_rate || 0) / 100;
-  const freq = account.interest_payout_frequency;
-  if (!pct || !freq) return out;
-  const bal = Number(account.balance);
-  if (freq === 'daily') {
-    const amt = bal * pct / 365;
-    for (let k = 0; k < days; k++) if (amt > 0.005) out.push({ date: addDays(from, k), amount: amt, sign: 1, label: 'Interest' });
-  } else if (freq === 'weekly') {
-    const sd = parseDate(iso(new Date(account.created_at)).slice(0, 10));
-    const offset = (sd.getDay() + 7 - from.getDay()) % 7;
-    const amt = bal * pct / 52;
-    if (amt > 0.005) for (let k = offset; k < days; k += 7) out.push({ date: addDays(from, k), amount: amt, sign: 1, label: 'Interest' });
-  } else if (freq === 'monthly') {
-    const amt = bal * pct / 12;
-    for (let k = 1; k < days; k++) { const d = addDays(from, k); if (amt > 0.005 && d.getMonth() !== addDays(d, 1).getMonth()) out.push({ date: d, amount: amt, sign: 1, label: 'Interest' }); }
-  } else if (freq === 'yearly') {
-    const sd = parseDate(iso(new Date(account.created_at)).slice(0, 10));
-    for (let k = 0; k < days; k++) { const d = addDays(from, k); if (d.getMonth() === sd.getMonth() && d.getDate() === sd.getDate()) { const amt = bal * pct; if (amt > 0.005) out.push({ date: d, amount: amt, sign: 1, label: 'Interest' }); } }
-  }
-  return out;
-}
-
-function eventsFor(account, from, days) {
-  const ev = [];
-  DB.recurring.filter(r => r.active && r.account_id === account.id && r.currency === account.currency).forEach(r => {
-    const sign = r.kind === 'salary' ? 1 : -1;
-    occurrencesBetween(r, from, days).forEach(d => ev.push({ date: d, amount: Number(r.amount), sign, label: r.name }));
-  });
-  interestEvents(account, from, days).forEach(e => ev.push(e));
-  return ev;
-}
-
-function currencyFlow(currency, days) {
-  let inT = 0, outT = 0;
-  DB.accounts.filter(a => a.currency === currency && a.verification_status !== 'archived').forEach(a => eventsFor(a, startOfToday(), days).forEach(e => e.sign > 0 ? inT += e.amount : outT += e.amount));
-  return { in: inT, out: outT, net: inT - outT };
-}
-
-const monthLabel = k => new Date(Number(k.slice(0, 4)), Number(k.slice(5, 7)) - 1, 1).toLocaleString('en-GB', { month: 'short' });
-
-function monthlyBuckets(account, months) {
-  const start = startOfToday();
-  const buckets = [];
-  let bal = Number(account.balance);
-  for (let m = 0; m < months; m++) {
-    const first = new Date(start.getFullYear(), start.getMonth() + m, 1);
-    const from = m === 0 ? start : first;
-    const dim = daysInMonth(first);
-    const days = m === 0 ? dim - start.getDate() + 1 : dim;
-    const byDay = new Map();
-    eventsFor(account, from, days).forEach(e => {
-      const k = iso(e.date);
-      byDay.set(k, (byDay.get(k) || 0) + e.sign * e.amount);
-    });
-    const net = [...byDay.values()].reduce((s, n) => s + n, 0);
-    let running = bal, min = bal;
-    [...byDay.keys()].sort().forEach(k => { running += byDay.get(k); min = Math.min(min, running); });
-    bal += net;
-    buckets.push({ key: `${first.getFullYear()}-${String(first.getMonth() + 1).padStart(2, '0')}`, label: m === 0 ? 'This month' : monthLabel(`${first.getFullYear()}-${String(first.getMonth() + 1).padStart(2, '0')}`), net, min, end: bal });
-  }
-  return buckets;
-}
-
 /* ----------------------------------------------------------- overview */
 
 const niceDate = d => parseDate(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -452,8 +356,6 @@ function renderNotices(latest, isLatest) {
   const recorded = new Map(latest.items.map(i => [i.entity_id, i.value]));
   const moved = snapshotRows().filter(r => recorded.get(r.row.id) !== Number(r.row[r.field])).length;
   if (moved) add(`${moved} account${moved === 1 ? ' has' : 's have'} been added or changed since this snapshot.`, 'New snapshot →', () => openSnapshotForm());
-  const low = DB.accounts.filter(a => a.verification_status !== 'archived' && monthlyBuckets(a, projectMonths + 1).some(x => x.min < -0.005 || x.end < -0.005)).length;
-  if (low) add(`${low} account${low === 1 ? '' : 's'} could be below zero in the next ${projectMonths} months.`, 'See cash flow →', () => switchView('cashflow'));
 }
 
 function renderChart(at) {
@@ -493,71 +395,6 @@ function renderChart(at) {
   };
   box.onpointerleave = () => { tip.hidden = true; cursor.setAttribute('x1', sx); cursor.setAttribute('x2', sx); };
   box.onclick = e => viewSnapshot(nearest(e).date);
-}
-
-/* ----------------------------------------------------------- cashflow */
-
-function renderCashflow() {
-  const currencies = new Set(DB.accounts.filter(a => a.verification_status !== 'archived').map(a => a.currency));
-  
-  $('flowSummary').replaceChildren();
-  
-  [...currencies].forEach(c => {
-    const f = currencyFlow(c, 90);
-    const card = document.createElement('article'); card.className = 'currency-card';
-    card.innerHTML = `<div class="currency-head"><span class="cc-flag">${c}</span><span class="cc-name">Next ${projectMonths} months</span></div><div class="cc-net">${fmt(f.net, c, 2)}<small>projected net</small></div><div class="cc-lines"><span>Incoming</span><b class='in'>+${fmt(f.in, c, 2)}</b></div><div class="cc-lines"><span>Outgoing</span><b>−${fmt(f.out, c, 2)}</b></div>`;
-    $('flowSummary').append(card);
-  });
-  if (!currencies.size) { const e = document.createElement('p'); e.className = 'empty'; e.textContent = 'Add a bank account to start projecting cash flow.'; $('flowSummary').append(e); }
-
-  const proj = $('projectionsList');
-  proj.replaceChildren();
-  const accounts = DB.accounts.filter(a => a.verification_status !== 'archived');
-  if (!accounts.length) { const e = document.createElement('p'); e.className = 'empty'; e.textContent = 'No accounts to project.'; proj.append(e); }
-  accounts.forEach(a => {
-    const b = monthlyBuckets(a, projectMonths);
-    const row = document.createElement('div'); row.className = 'proj-row';
-    const copy = document.createElement('div'); copy.className = 'm-copy';
-    const strong = document.createElement('strong'); strong.textContent = a.name;
-    const small = document.createElement('small'); small.textContent = `${fmt(a.balance, a.currency)} today`;
-    copy.append(strong, small);
-    row.append(copy);
-    b.forEach(x => {
-      const cell = document.createElement('div'); cell.className = 'proj-cell' + (x.min < -0.005 || x.end < -0.005 ? ' warn' : '');
-      const bb = document.createElement('b'); bb.textContent = x.label;
-      const s = document.createElement('span'); s.textContent = `${x.net > 0 ? '+' : ''}${fmt(x.net, a.currency, 0)} · ${fmt(x.end, a.currency, 0)}`;
-      cell.append(bb, s);
-      row.append(cell);
-    });
-    const neg = b.filter(x => x.min < -0.005 || x.end < -0.005);
-    const flag = document.createElement('span');
-    flag.className = neg.length ? 'proj-flag' : 'proj-flag good';
-    flag.textContent = neg.length ? `⚠ ${neg.length} month${neg.length === 1 ? '' : 's'} < 0` : 'OK';
-    row.append(flag);
-    proj.append(row);
-  });
-
-  const rec = $('recurringList');
-  rec.replaceChildren();
-  const items = [...DB.recurring].sort((a, b) => (a.kind === 'salary' ? -1 : 1) - (b.kind === 'salary' ? -1 : 1));
-  if (!items.length) { const e = document.createElement('p'); e.className = 'empty'; e.textContent = 'Nothing scheduled yet. Add your salary or a direct debit.'; rec.append(e); }
-  items.forEach(r => {
-    const acc = DB.accounts.find(a => a.id === r.account_id);
-    const row = document.createElement('div'); row.className = 'rec-row' + (r.active ? '' : ' off');
-    const chip = document.createElement('span'); chip.className = 'rec-kind ' + r.kind + (r.active ? '' : ' off'); chip.textContent = r.kind.replace('_', ' ');
-    const copy = document.createElement('div'); copy.className = 'm-copy';
-    const strong = document.createElement('strong'); strong.textContent = r.name;
-    const small = document.createElement('small'); small.textContent = `monthly · ${acc ? acc.name : '—'}${r.active ? '' : ' · paused'}`;
-    copy.append(strong, small);
-    const amt = document.createElement('span'); amt.className = 'm-balance' + (r.kind === 'salary' ? ' income' : ''); amt.textContent = `${r.kind === 'salary' ? '+' : '−'}${fmt(r.amount, r.currency)}`;
-    const actions = document.createElement('div'); actions.className = 'm-actions';
-    const ed = document.createElement('button'); ed.textContent = 'Edit'; ed.onclick = () => openRecurringModal(r);
-    const tg = document.createElement('button'); tg.textContent = r.active ? 'Pause' : 'Resume'; tg.onclick = () => toggleRecurring(r);
-    const del = document.createElement('button'); del.className = 'delete'; del.textContent = 'Delete'; del.onclick = () => deleteRow('recurring', r);
-    actions.append(ed, tg, del);
-    row.append(chip, copy, amt, actions);
-    rec.append(row);
-  });
 }
 
 /* ----------------------------------------------------- snapshot form */
@@ -725,7 +562,6 @@ async function copySnapshots() {
 /* ------------------------------------------------------------- manage */
 
 function switchManageTab(tab) {
-  manageTab = tab;
   document.querySelectorAll('.manage-tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
   $('tab-accounts').hidden = tab !== 'accounts';
   $('tab-investments').hidden = tab !== 'investments';
@@ -751,7 +587,7 @@ function renderManageAccounts() {
     const strong = document.createElement('strong'); strong.textContent = a.name;
     const small = document.createElement('small');
     const lv = latestValuation('account', a.id);
-    small.textContent = [a.institution, a.country, a.currency, a.annual_interest_rate != null ? `${Number(a.annual_interest_rate).toFixed(2)}%` : null, a.interest_payout_frequency ? `interest ${a.interest_payout_frequency}` : null, lv ? `updated ${lv.recorded_on}` : null].filter(Boolean).join(' · ');
+    small.textContent = [a.institution, a.country, a.currency, a.annual_interest_rate != null ? `${Number(a.annual_interest_rate).toFixed(2)}%` : null, lv ? `updated ${lv.recorded_on}` : null].filter(Boolean).join(' · ');
     copy.append(strong, small);
     const bal = document.createElement('span'); bal.className = 'm-balance'; bal.textContent = fmt(a.balance, a.currency);
     const actions = document.createElement('div'); actions.className = 'm-actions';
@@ -800,7 +636,7 @@ function renderManageGrouped(containerId, rows) {
 
 /* -------------------------------------------------------------- views */
 
-const VIEWS = { overview: 'Overview', snapshot: 'Snapshot', cashflow: 'Cash flow', manage: 'Accounts' };
+const VIEWS = { overview: 'Overview', snapshot: 'Snapshot', manage: 'Accounts' };
 
 function switchView(view) {
   Object.keys(VIEWS).forEach(v => { $('view-' + v).hidden = v !== view; });
@@ -813,12 +649,7 @@ function switchView(view) {
 
 function openModal(id) { $(id).classList.add('show'); $(id).setAttribute('aria-hidden', 'false'); }
 function closeModal(id) { $(id).classList.remove('show'); $(id).setAttribute('aria-hidden', 'true'); }
-function closeAllModals() { ['accountModal', 'investmentModal', 'recurringModal', 'freshModal'].forEach(closeModal); }
-
-function accountOptions(selectedId) {
-  return DB.accounts.filter(a => a.verification_status !== 'archived')
-    .map(a => `<option value="${a.id}"${a.id === selectedId ? ' selected' : ''}>${esc(a.name)} · ${fmt(a.balance, a.currency)}</option>`).join('');
-}
+function closeAllModals() { ['accountModal', 'investmentModal', 'freshModal'].forEach(closeModal); }
 
 function openAccountModal(account = null) {
   editing = account ? { kind: 'account', id: account.id, row: account } : { kind: null, id: null, row: null };
@@ -830,7 +661,6 @@ function openAccountModal(account = null) {
   $('aBalance').value = account ? account.balance : '';
   $('aValueDate').value = todayISO();
   $('aRate').value = account && account.annual_interest_rate != null ? account.annual_interest_rate : '';
-  $('aFreq').value = account ? (account.interest_payout_frequency || '') : '';
   openModal('accountModal');
 }
 
@@ -852,29 +682,6 @@ function openInvestmentModal(inv = null) {
   openModal('investmentModal');
 }
 
-function openRecurringModal(item = null) {
-  editing = item ? { kind: 'recurring', id: item.id, row: item } : { kind: null, id: null, row: null };
-  $('recurringModalTitle').textContent = item ? 'Edit scheduled payment' : 'Add scheduled payment';
-  $('rName').value = item ? item.name : '';
-  $('rKind').value = item ? item.kind : 'salary';
-  $('rAmount').value = item ? item.amount : '';
-  $('rCurrency').innerHTML = '<option value="EUR">EUR (€)</option><option value="GBP">GBP (£)</option><option value="USD">USD ($)</option>';
-  $('rCurrency').value = item ? (item.currency || 'EUR') : 'EUR';
-  $('rAccount').innerHTML = accountOptions(item ? item.account_id : '');
-  $('rAccount').value = item && item.account_id ? item.account_id : (DB.accounts.find(a => a.verification_status !== 'archived')?.id || '');
-  $('rNotes').value = item ? (item.notes || '') : '';
-  $('rActive').checked = item ? item.active : true;
-  onRecurringAccountChange();
-  openModal('recurringModal');
-}
-
-function accountById(id) { return DB.accounts.find(a => a.id === id); }
-
-function onRecurringAccountChange() {
-  const acc = accountById($('rAccount').value);
-  if (acc && (['EUR', 'GBP', 'USD'].includes(acc.currency))) $('rCurrency').value = acc.currency;
-}
-
 /* -------------------------------------------------------------- save */
 
 async function saveAccount() {
@@ -888,8 +695,7 @@ async function saveAccount() {
     country: $('aCountry').value, currency: $('aCurrency').value,
     balance,
     annual_interest_rate: rate === '' ? null : Number(rate),
-    rate_type: rate === '' ? null : (editing.row && editing.row.rate_type) || 'variable',
-    interest_payout_frequency: $('aFreq').value || null
+    rate_type: rate === '' ? null : (editing.row && editing.row.rate_type) || 'variable'
   };
   let id = editing.id;
   try {
@@ -948,33 +754,6 @@ async function saveInvestment() {
   await refresh();
 }
 
-async function saveRecurring() {
-  const name = $('rName').value.trim();
-  const amount = Number($('rAmount').value);
-  const accountId = $('rAccount').value;
-  if (!name) return $('rName').focus();
-  if (!Number.isFinite(amount) || amount <= 0) return $('rAmount').focus();
-  if (!accountId) { toast('Choose an account.'); return; }
-  const payload = {
-    name, kind: $('rKind').value, amount, currency: $('rCurrency').value,
-    frequency: 'monthly',
-    day_of_month: 1,
-    next_due_date: null,
-    account_id: accountId,
-    active: $('rActive').checked,
-    notes: $('rNotes').value.trim() || null
-  };
-  try {
-    if (editing.id) await dbUpdate('recurring', editing.id, payload);
-    else await dbInsert('recurring', payload);
-  } catch (err) {
-    return toast(`Could not save payment: ${err.message || err}`);
-  }
-  toast(editing.id ? 'Payment updated.' : 'Payment scheduled.');
-  closeModal('recurringModal');
-  await refresh();
-}
-
 /* ----------------------------------------------------------- actions */
 
 async function setVerified(kind, row) {
@@ -988,19 +767,10 @@ async function setVerified(kind, row) {
   await refresh();
 }
 
-async function toggleRecurring(item) {
-  try {
-    await dbUpdate('recurring', item.id, { active: !item.active });
-  } catch (err) {
-    return toast(`Could not update: ${err.message || err}`);
-  }
-  await refresh();
-}
-
 async function deleteRow(kind, row) {
-  const label = kind === 'account' ? 'account' : kind === 'recurring' ? 'payment' : 'record';
+  const label = kind === 'account' ? 'account' : 'record';
   if (!confirm(`Delete ${label} "${row.name}" permanently? This cannot be undone.`)) return;
-  const table = kind === 'recurring' ? 'recurring' : kind === 'account' ? 'accounts' : 'investments';
+  const table = kind === 'account' ? 'accounts' : 'investments';
   try {
     await dbDelete(table, row.id);
   } catch (err) {
@@ -1014,7 +784,6 @@ async function deleteRow(kind, row) {
 
 function render() {
   renderOverview();
-  renderCashflow();
   renderManage();
   if (!$('view-snapshot').hidden) renderSnapshotForm();
 }
@@ -1055,7 +824,6 @@ document.querySelectorAll('.manage-tabs button').forEach(b => b.onclick = () => 
 $('btnAddAccount').onclick = () => openAccountModal();
 $('btnAddInvestment').onclick = () => { modalAddKind = 'investment'; openInvestmentModal(); };
 $('btnAddPension').onclick = () => { modalAddKind = 'pension'; openInvestmentModal(); };
-$('btnAddRecurring').onclick = () => openRecurringModal();
 document.querySelectorAll('[data-new-snapshot]').forEach(b => b.onclick = () => openSnapshotForm());
 document.querySelectorAll('[data-download-snapshot]').forEach(b => b.onclick = downloadSnapshots);
 $('btnCopySnapshot').onclick = copySnapshots;
@@ -1076,10 +844,8 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') closeAllModa
 
 $('saveAccount').onclick = saveAccount;
 $('saveInvestment').onclick = saveInvestment;
-$('saveRecurring').onclick = saveRecurring;
 
 $('aCountry').onchange = e => { const d = { NL: 'EUR', UK: 'GBP', Other: 'EUR' }[e.target.value]; if (d) $('aCurrency').value = d; };
-$('rAccount').onchange = onRecurringAccountChange;
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./service-worker.js').catch(() => {});
 init();

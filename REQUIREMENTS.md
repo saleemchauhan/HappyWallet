@@ -1,141 +1,78 @@
-# Happy Wallet — Requirements (v1)
+# Happy Wallet: requirements
 
-Private, personal finance app for a single user living across the UK and the Netherlands.
-All data is entered manually and stored in Firebase (Firestore + per-user rules; previously Supabase/Postgres + RLS).
+Private, personal finance app for one person living across the UK and the Netherlands. All balances are typed in by hand and stored in Firebase.
 
 ## Purpose
 
-- Take a **snapshot** of every account whenever wanted, and download the snapshots to ask any AI for advice by hand.
-- See, at a glance, where money stands across UK and Dutch bank accounts, investments and pensions.
-- Manage (add / edit / delete) accounts, investments and pensions in one place.
-- See upcoming cash movement (salary, direct debits, standing orders, planned payments, interest) and spot cash-flow pressure before it happens.
-- Move money between own accounts quickly without losing track.
-- Be installable as a PWA on phone and desktop, with data synced through Firebase.
+- Take a **snapshot** of every bank account, investment and pension whenever wanted.
+- See where money stood on any snapshot date, and how it changed.
+- Download the snapshots to ask any AI for advice by hand.
 
-## Users & usage
+## Not in the app
 
-- Single user. No sharing, no multi-tenant teams.
-- Countries in scope: **United Kingdom (GBP)** and **Netherlands (EUR)**. Other country/currency is "Other".
+- Bank connections, statement import, transactions, categories and spending analysis.
+- In-app AI. The app sends nothing to an AI provider.
+- Cash flow and scheduled payments. Removed on 31 December 2026, to be redesigned once snapshots work well.
+- Budgets, sharing with other people, automated decisions or trades.
 
-## Non-goals (explicitly dropped in v1)
+## Screens
 
-The current static prototype shows these; they are **not** part of v1 and should be removed or hidden:
-
-- Transaction history / spending categorisation and monthly spend charts
-- Budgets / monthly plans
-- Bill cataloguing as a spending ledger with notifications/reminders
-  (recurring **payments** for cash-flow projection ARE in scope — see Cash flow)
-- Opportunities / recommendations ("Worth a look": idle cash, ISA allowance, streaming overlap)
-- Shared / household access
-- Automatic bank connections (Open Banking, Plaid, etc.)
-- Statement import, transaction categories, spending analysis and in-app AI features (removed 31 December 2026)
-
-## Screens (v1)
-
-### 1. Overview
+### Overview
 
 - Organised by **snapshot date**. The date on screen is the largest thing on the page, with how long ago it was.
 - A strip of dates, the net worth chart and the table of all snapshots each switch the whole page to that date.
 - For the chosen date: net worth in GBP, the split between bank accounts, investments and pensions, and every account in its own currency next to its value on the previous snapshot date.
-- With the latest snapshot only: a notice when accounts have changed since it was taken, and when the cash flow projection goes below zero.
+- With the latest snapshot only: a notice when accounts have changed since it was taken.
 - Download or copy all snapshots for an AI chat.
-- No placeholder figures. Without snapshots, the page asks for the first one.
+- Without snapshots, the page asks for the first one.
 
-### 2. Cash flow
+### Snapshot form
 
-- Recurring cash-moving items, all managed here (add / edit / pause / delete):
-  - **Direct debits** — outgoing, linked to an account.
-  - **Standing orders** — outgoing, same treatment.
-  - **Planned payments** — payments you know are coming.
-  - **Salary** — recurring incoming income, added the same way.
-  - Every recurring item: name, amount, currency, linked account — **monthly only** (no day or start-date; the app plans them once per month).
-- Projection for each account over the next 3 months, **rolled up to calendar months** (not specific days): each month shows net movement and the projected end-of-month balance; **flag months where the account balance would go negative** → this is the "cash-flow issue" surface.
-- Bank account interest: rate is set on the account; **interest is credited back to the originating account** and can be paid **daily, weekly, monthly or yearly** (configurable per account).
-
-### 3. Accounts — Bank accounts
-
-- Add, edit, delete bank accounts. A balance may be negative (overdraft).
-- Fields: name, institution, **country** (NL / UK / Other), **currency** (EUR / GBP / USD), balance, interest rate (optional), **interest payout frequency** (daily / weekly / monthly / yearly / none).
-- **Value updates**: changing the balance records the update with its **as-of date** (defaults to today). Update history is kept in a `valuations` log; every manual edit appends one entry.
-- New accounts count toward totals straight away. Older records still marked `draft` do not count until a snapshot (or **Count it**) confirms them.
-
-### 4. Accounts — Investments
-
-- Add, edit, delete investments.
-- **Grouped by provider/platform** (e.g. Freetrade, Trading212, Vanguard), with positions under each provider.
-- Fields: name, **provider**, current value, currency, market (UK / NL / Other), **dividend yield (%)** (informational, passive-return context only), account type.
-- **Value updates**: changing the current value records the update with its **as-of date** (defaults to today) in the same `valuations` log.
-
-### 5. Accounts — Pensions (separate section)
-
-- Pensions are their own section/tab, separate from bank accounts and general investments.
-- **Grouped by provider** (e.g. Legal & General, Hargreaves Lansdown).
-- Fields: pension provider, current **value**, **currency**, market (optional), notes (optional).
-- Verified pension values count toward the invested / net-worth totals.
-
-### 6. Snapshots
-
-- **New snapshot** lists every bank account, investment and pension, filled in with the latest balances. Only the ones that moved need changing. The date can be today or earlier.
-- Saving is all or nothing. It stores the snapshot. If it is the newest one, it also updates the current balances and adds changed ones to the `valuations` log.
-- One snapshot per date: saving the same date again updates it. Accounts can be left blank on past dates, never on today's.
-- Past dates use the ECB rates of that day.
-- Each snapshot keeps its own exchange rates and account names, so later edits, deletions and rate changes never alter it.
+- Lists every bank account, investment and pension, filled in with the latest balances. Only the ones that moved need changing.
+- The date can be today or earlier. One snapshot per date: saving the same date again updates it. Accounts can be left blank on past dates, never on today's.
+- Saving is all or nothing. The newest snapshot also updates the current balances and adds changed ones to the `valuations` log. Earlier dates never touch current balances.
+- Each snapshot keeps its own exchange rates and account names, so later edits, deletions and rate changes never alter it. Past dates use the European Central Bank (ECB) rates of that day.
 - A snapshot can be edited or deleted; current balances stay.
-- **Download snapshots** (Markdown) or **Copy text** gives a file for any AI chat: latest balances, totals, changes, all past snapshots, and values logged before the first snapshot. Account numbers typed into names are taken out. The app sends nothing to an AI provider.
 
-## 6d. Data backup
+### Accounts
 
-- **Accounts → Backup → Data backup** downloads every stored table (accounts, investments, recurring, valuations, transactions, category rules) as a single portable JSON file.
-- The backup is user-scoped columns free (no account id inside), so it can be restored under a different account or used to migrate to another backend.
-- The backup includes snapshots, and the `transactions` and `hw_categories` saved before statement import was removed. Restoring a backup made before snapshots existed keeps the current snapshots.
-- This export is the safety net used by the ongoing Supabase → Firebase migration: export once now, import into the new build on first run.
+- Add, edit and delete bank accounts, investments and pensions. New ones count straight away.
+- Bank account: name, provider, country (NL / UK / Other), currency (EUR / GBP / USD), balance (may be negative), interest rate.
+- Investment or pension: name, provider, market, currency, current value, dividend yield, purchase value and date. Grouped by provider, with growth since purchase.
+- Changing a balance here records it in the `valuations` log with its as-of date.
 
-#### Restore
+### Backup (a tab in Accounts)
 
-- **Accounts → Backup → Restore data** rebuilds all collections from a backup file after a destructive confirmation; it saves the backup's rows under new ids (keeping the links between records), then removes the previous `accounts`, `investments`, `recurring`, `valuations`, `transactions` and `hw_categories` rows of the signed-in user. If saving fails, the existing data is kept. Used for the one-time migration from Supabase.
+- **Data backup** downloads every stored table as one JSON file, including data the app no longer shows.
+- **Restore data** replaces all data with a backup after confirmation. Rows are saved under new ids with their links kept, and old rows are removed only once every new row is saved; if saving fails, the existing data is kept. A backup from before snapshots existed keeps the current snapshots.
+- **Start fresh** deletes everything except the list of accounts and empties the balances. It needs a backup download first.
 
-## 6e. Supabase → Firebase migration (status)
+## The download for AI
 
-- Backend replaced: Firestore replaces Postgres, Firebase Auth (email/password) replaces Supabase Auth (Google sign-in removed). The AI endpoints were removed on 31 December 2026.
-- Client: `db.js` is the Firestore facade (`dbList` / `dbInsert` / `dbUpdate` / `dbDelete` / `dbBulkAdd` / `dbBulkDelete`); no `supabase` client remains in `app.js`. IDs are Firestore document ids; sorting is client-side. `firestore.rules` scope all reads/writes to `request.auth.uid == resource.data.userId`.
-- Hosting: Cloudflare Pages (static files only, free tier) deploys from the GitHub repo root. The previous Netlify deployment is retired.
-- The rest of the `supabase/` folder is historical and no longer used.
+- Markdown: latest balances, totals, changes, all snapshots, and values logged before the first snapshot.
+- Account numbers typed into names are taken out.
 
-## Multi-currency handling
+## Currencies
 
-- Each record carries its own currency (EUR / GBP / USD).
-- Per-currency totals are computed separately for detail, and a **single combined total in GBP** is shown by converting every currency with the latest ECB reference rate (display only — stored values are never rewritten).
-- A live reference rate is fetched for display only (never used to rewrite stored values).
-- Proposed source: ECB-based Frankfurter API (`https://api.frankfurter.app/latest?from=GBP&to=EUR`), no API key, CORS-enabled, free. Fall back to a previously fetched rate when offline.
+- Every record keeps its own currency. Totals are shown in GBP.
+- Rates come from the ECB through Frankfurter (`https://api.frankfurter.app`). When it cannot be reached, the last known rates are used and marked as approximate.
 
-## Data model
+## Data model (Firestore)
 
-| Table | Purpose | Key fields |
+Every document has a `userId`, and `firestore.rules` allow only its owner to read or write it. `db.js` is the only file that talks to Firestore.
+
+| Collection | Purpose | Key fields |
 |---|---|---|
-| `accounts` | Bank accounts | name, institution, balance, country, currency, annual_interest_rate, rate_type, interest_payout_frequency (daily / monthly / yearly / none), verification_status |
-| `investments` | General investments / pensions | name, **provider** (platform or pension provider), current_value, currency, market, **div_yield** (%, informational — e.g. 4.5), **purchase_value** (cost basis, optional), **purchase_date** (optional), account_type (`investment` / `pension`), verification_status |
-| `recurring` | Planned cash movement | name, kind (`direct_debit` / `standing_order` / `planned_payment` / `salary`), amount, currency, account_id, active — every entry is **monthly** (day_of_month internal anchor, defaults to 1; no day/date entry in the UI) |
-| `valuations` | Value history for accounts & investments | entity_type (`account` / `investment`), entity_id, value, recorded_on (defaults to today), created_at |
+| `accounts` | Bank accounts | name, institution, balance (null after Start fresh), country, currency, annual_interest_rate, rate_type, verification_status |
+| `investments` | Investments and pensions | name, provider, current_value (null after Start fresh), currency, market, div_yield, purchase_value, purchase_date, account_type (`investment` / `pension`), verification_status |
 | `snapshots` | Balances of every account on one day | taken_on, created_at, rates (eurPerGbp, usdPerGbp, date), items (entity_id, kind, name, provider, currency, value, interest_rate) |
-| `transactions` | No longer used; kept for backups. Imported statement history | account_id, name (payee), amount, currency, transaction_type (income / expense), category, occurred_on, is_imported |
-| `hw_categories` | No longer used; kept for backups. User-managed category list + classification keywords | name (unique per user), keywords (comma-separated auto-classification rules, longer matches win) |
+| `valuations` | Value log | entity_type (`account` / `investment`), entity_id, value, recorded_on |
+| `recurring`, `transactions`, `hw_categories` | No longer used. Kept only so backup, restore and Start fresh handle old data | |
 
-Notes:
+`verification_status` is `verified` for new records. Older `draft` records do not count until a snapshot (or **Count it**) confirms them. `archived` records are hidden.
 
-- Every row scoped to `user_id` with RLS policies (owner-only read/write).
-- `verification_status`: `draft` → `verified` (user review flow), `archived` hidden from lists.
-- Pensions use the `investments` table with `account_type = 'pension'` and a `provider`, surfaced as a separate UI section; general investments are grouped by `provider` (the platform, e.g. Freetrade).
-- Recurring **interest credits** are derived from account settings for projections — they are not stored as separate rows, and any actual payout is reconcilable via the linked account.
-- `balance` / `current_value` is the **latest** value; every manual value update appends a `valuations` row with the as-of date (default = today).
-- **Known drift to repair** (run `supabase/migration-repair.sql` in the Supabase SQL Editor): `accounts` is missing `country` and `interest_payout_frequency`; `investments` is missing `div_yield`; `recurring` and `valuations` tables were never created; `transactions` is missing `account_id` (needed for statement import).
-- **Investment performance** (run `supabase/investment-performance.sql` after `migration-repair.sql`): adds optional `purchase_value` and `purchase_date` to `investments` to power per-investment gains and the all-time return on Overview. The app degrades gracefully if this migration has not been run (purchase fields are hidden).
+## Access
 
-## Auth & privacy
-
-- Email/password **and Google OAuth** sign-in (Supabase Auth), session persisted. A Google identity is automatically linked to an existing confirmed account with the same email, so data stays attached.
-- Can be accessed from multiple devices (phone + desktop) via the same account.
-- PWA: installable, works offline with cached shell; live data requires connectivity.
-
-## Out of scope (stretch, not v1)
-
-- Open Banking links, budgets, automated decisions or trades.
+- Email and password sign-in with Firebase Auth, on any device.
+- Installable on phone and desktop. The app shell works offline; data needs a connection.
+- Cloudflare Pages hosts the static files and deploys from the main branch.
