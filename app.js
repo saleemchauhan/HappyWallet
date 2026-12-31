@@ -846,6 +846,9 @@ document.querySelectorAll('[data-new-snapshot]').forEach(b => b.onclick = () => 
 document.querySelectorAll('[data-download-snapshot]').forEach(b => b.onclick = downloadSnapshots);
 $('btnCopySnapshot').onclick = copySnapshots;
 $('snapFields').addEventListener('input', renderSnapshotFormTotal);
+// Balances change only by typing: number fields otherwise step on the arrow keys and the scroll wheel.
+$('snapFields').addEventListener('keydown', e => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') e.preventDefault(); });
+$('snapFields').addEventListener('wheel', e => { if (e.target === document.activeElement) e.target.blur(); }, { passive: true });
 $('snapForm').onsubmit = saveSnapshot;
 $('snapDate').onchange = renderSnapshotForm;
 $('snapCancel').onclick = () => switchView('overview');

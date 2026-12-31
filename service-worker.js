@@ -1,4 +1,4 @@
-﻿const CACHE = 'happywallet-shell-v30';
+﻿const CACHE = 'happywallet-shell-v31';
 const ASSETS = ['./', './index.html', './styles.css', './auth.css', './manage.css', './app.js', './db.js', './logic.js', './config.js', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', event => event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS)).then(() => self.skipWaiting())));
 self.addEventListener('activate', event => event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key !== CACHE).map(key => caches.delete(key)))).then(() => self.clients.claim())));
