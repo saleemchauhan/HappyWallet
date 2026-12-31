@@ -1,28 +1,24 @@
-import { verifyIdToken, jsonHeaders } from './_fb-auth.js';
+import { guard, reply as json } from './_guard.js';
+
+const MAX_BODY = 120_000;
+const MAX_SNAPSHOT = 40_000;
+const MAX_MESSAGE = 8_000;
+const MAX_MESSAGES = 12;
 
 export async function onRequest(context) {
   const env = context.env || {};
-  const projectId = env.FIREBASE_PROJECT_ID || 'happywallet-30b4e';
-  const headers = { ...jsonHeaders, 'Content-Type': 'application/json' };
-  const json = (status, body) => new Response(JSON.stringify(body), { status, headers });
-  const request = context.request;
-
-  if (request.method === 'OPTIONS') return new Response('ok', { status: 200, headers });
-  if (request.method !== 'POST') return json(405, { error: 'Method not allowed' });
-
-  const token = (request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
-  try { await verifyIdToken(token, projectId); }
-  catch { return json(401, { error: 'Unauthorized — sign in again.' }); }
-
+  const { response, body } = await guard(context, MAX_BODY);
+  if (response) return response;
   const apiKey = env.OPENAI_API_KEY;
-  if (!apiKey) return json(503, { error: 'AI advice is not configured yet. Set the OPENAI_API_KEY environment variable in Cloudflare: Pages project → Settings → Environment variables.' });
 
-  let body;
-  try { body = await request.json(); }
-  catch { return json(400, { error: 'Invalid request body.' }); }
-
-  const messages = Array.isArray(body.messages) ? body.messages.slice(-20) : [];
+  // Only the visible conversation is accepted; instructions to the model come from this file alone.
+  const messages = (Array.isArray(body.messages) ? body.messages : [])
+    .filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
+    .slice(-MAX_MESSAGES)
+    .map(m => ({ role: m.role, content: m.content.slice(0, MAX_MESSAGE) }));
+  if (!messages.length) return json(400, { error: 'No message provided.' });
   const snapshot = typeof body.snapshot === 'string' ? body.snapshot : '';
+  if (snapshot.length > MAX_SNAPSHOT) return json(413, { error: 'Your financial snapshot is too large to analyse.' });
 
   const baseUrl = (env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, '');
   const model = env.OPENAI_MODEL || 'gpt-4o-mini';
