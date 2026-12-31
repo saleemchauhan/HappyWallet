@@ -16,6 +16,7 @@ const SORTS = {
   valuations: 'recorded_on',
   transactions: 'occurred_on',
   hw_categories: 'name',
+  snapshots: 'taken_on',
 };
 
 export async function dbList(table) {
@@ -41,22 +42,9 @@ export async function dbDelete(table, id) {
   await deleteDoc(doc(fdb, table, id));
 }
 
-export async function dbBulkAdd(table, rows) {
-  const u = uid();
-  if (!u) return;
-  for (let i = 0; i < rows.length; i += 480) {
-    const b = writeBatch(fdb);
-    rows.slice(i, i + 480).forEach(r => {
-      const { id, ...data } = r;
-      b.set(doc(collection(fdb, table)), { ...data, userId: u });
-    });
-    await b.commit();
-  }
-}
-
 export const dbNewId = table => doc(collection(fdb, table)).id;
 
-// Like dbBulkAdd, but each row is stored under its own `id`.
+// Each row is stored under its own `id`.
 export async function dbBulkSet(table, rows) {
   const u = uid();
   if (!u) throw new Error('You are signed out.');
@@ -73,4 +61,13 @@ export async function dbBulkDelete(table, ids) {
     ids.slice(i, i + 480).forEach(id => b.delete(doc(fdb, table, id)));
     await b.commit();
   }
+}
+
+// Writes everything or nothing. ops: [{ op: 'set' | 'update', table, id, data }], at most 500.
+export async function dbCommit(ops) {
+  const u = uid();
+  if (!u) throw new Error('You are signed out.');
+  const b = writeBatch(fdb);
+  ops.forEach(({ op, table, id, data }) => op === 'set' ? b.set(doc(fdb, table, id), { ...data, userId: u }) : b.update(doc(fdb, table, id), data));
+  await b.commit();
 }

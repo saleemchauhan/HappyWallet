@@ -1,10 +1,13 @@
 import { onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, sendPasswordResetEmail, confirmPasswordReset } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
-import { auth, uid, dbList, dbInsert, dbUpdate, dbDelete, dbBulkAdd, dbBulkDelete, dbNewId, dbBulkSet } from './db.js';
-import { toNumber, detectDecimal, parseKeywords, buildRules, matchCategory, remapBackup, BACKUP_TABLES } from './logic.js';
+import { auth, dbList, dbInsert, dbUpdate, dbDelete, dbBulkDelete, dbNewId, dbBulkSet, dbCommit } from './db.js';
+import { remapBackup, BACKUP_TABLES, toGbp as convertToGbp, snapshotTotal, compareSnapshots, snapshotDocument } from './logic.js';
 
 const $ = id => document.getElementById(id);
 const sym = c => ({ EUR: '€', GBP: '£', USD: '$' }[c] || c || '');
-const fmt = (v, c, dec = 0) => `${sym(c)}${new Intl.NumberFormat('en-GB', { maximumFractionDigits: dec }).format(Number(v) || 0)}`;
+const fmt = (v, c, dec = 0) => {
+  const digits = new Intl.NumberFormat('en-GB', { maximumFractionDigits: dec }).format(Math.abs(Number(v) || 0));
+  return `${Number(v) < 0 && /[1-9]/.test(digits) ? '−' : ''}${sym(c)}${digits}`;
+};
 const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
 const startOfToday = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; };
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
@@ -19,10 +22,9 @@ const toast = message => {
   setTimeout(() => el.remove(), 5000);
 };
 
-const DB = { accounts: [], investments: [], recurring: [] };
-let investmentPerfAvailable = false;
-const FX = { eurPerGbp: 1.132, gbpPerEur: 0.8834, usdPerGbp: 1.28, gbpPerUsd: 0.7813, date: null, live: false };
-const horizon = 30;
+const DB = { accounts: [], investments: [], recurring: [], valuations: [], snapshots: [] };
+let snapshotsLoaded = false;
+const FX = { eurPerGbp: 1.132, gbpPerEur: 0.8834, usdPerGbp: 1.28, date: null, live: false };
 const projectMonths = 3;
 let modalAddKind = 'investment';
 let editing = { kind: null, id: null, row: null };
@@ -108,7 +110,7 @@ async function loadRate() {
     const r = await (await fetch('https://api.frankfurter.app/latest?from=GBP&to=EUR,USD')).json();
     if (r && r.rates) {
       if (r.rates.EUR) { FX.eurPerGbp = r.rates.EUR; FX.gbpPerEur = Number((1 / FX.eurPerGbp).toFixed(4)); }
-      if (r.rates.USD) { FX.usdPerGbp = r.rates.USD; FX.gbpPerUsd = Number((1 / FX.usdPerGbp).toFixed(4)); }
+      if (r.rates.USD) { FX.usdPerGbp = r.rates.USD; }
       FX.date = r.date || null;
       FX.live = true;
       return;
@@ -118,36 +120,38 @@ async function loadRate() {
 }
 
 async function fetchAll() {
-  investmentPerfAvailable = true;
-  DB.accounts = await dbList('accounts');
-  DB.investments = await dbList('investments');
-  DB.recurring = await dbList('recurring');
-  DB.valuations = await dbList('valuations');
-  DB.transactions = await dbList('transactions');
-  await loadCategories();
-  DB.hw_categories = DB.categories || [];
+  [DB.accounts, DB.investments, DB.recurring, DB.valuations] = await Promise.all(['accounts', 'investments', 'recurring', 'valuations'].map(dbList));
+  try {
+    DB.snapshots = await dbList('snapshots');
+    snapshotsLoaded = true;
+  } catch (err) {
+    snapshotsLoaded = false;
+    toast(`Could not load your snapshots: ${err.message || err}`);
+  }
 }
 
-function exportBackup() {
-  const parts = ['accounts', 'investments', 'recurring', 'valuations', 'transactions', 'hw_categories'];
-  const total = parts.reduce((n, k) => n + (DB[k] || []).length, 0);
-  if (!total) return toast('Nothing to back up yet — add some data first.');
-  const dump = {
-    app: 'happywallet',
-    version: 1,
-    exportedAt: new Date().toISOString(),
-    source: 'backup export',
-  };
-  parts.forEach(k => { dump[k] = (DB[k] || []).map(r => { const o = { ...r }; delete o.user_id; return o; }); });
-  const blob = new Blob([JSON.stringify(dump, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
+function downloadFile(text, name, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
   const a = document.createElement('a');
   a.href = url;
-  a.download = `happywallet-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  a.download = name;
   document.body.appendChild(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+// Reads every table fresh, including the imported transactions and categories the app no longer shows.
+async function exportBackup() {
+  const dump = { app: 'happywallet', version: 1, exportedAt: new Date().toISOString(), source: 'backup export' };
+  try {
+    for (const t of BACKUP_TABLES) dump[t] = (await dbList(t)).map(({ user_id, ...row }) => row);
+  } catch (err) {
+    return toast(`Could not create the backup: ${err.message || err}`);
+  }
+  const total = BACKUP_TABLES.reduce((n, t) => n + dump[t].length, 0);
+  if (!total) return toast('Nothing to back up yet — add some data first.');
+  downloadFile(JSON.stringify(dump, null, 2), `happywallet-backup-${todayISO()}.json`, 'application/json');
   toast(`Backup downloaded (${total} records).`);
 }
 
@@ -166,6 +170,11 @@ async function importBackup() {
     const total = tables.reduce((n, t) => n + (Array.isArray(dump[t]) ? dump[t].length : 0), 0);
     if (!total) return toast('The backup file contains no data.');
     if (!confirm(`This will REPLACE all current data on all your devices with the backup (${total} records). Continue?`)) return;
+    // Backups made before snapshots existed have none, so keep the current ones and re-link them.
+    if (!Array.isArray(dump.snapshots)) {
+      try { dump.snapshots = await dbList('snapshots'); }
+      catch (err) { return toast(`Restore did not start: ${err.message || err}`); }
+    }
     // Write the backup first and remove the old records only once all of it is saved.
     const next = remapBackup(dump, dbNewId);
     const old = {};
@@ -293,8 +302,7 @@ function currencyFlow(currency, days) {
   return { in: inT, out: outT, net: inT - outT };
 }
 
-const liquidCashGbp = () => DB.accounts.filter(a => a.verification_status === 'verified').reduce((s, a) => s + toGbp(Number(a.balance), a.currency), 0);
-const toGbp = (amount, c) => c === 'GBP' ? amount : c === 'USD' ? amount * FX.gbpPerUsd : amount * FX.gbpPerEur;
+const toGbp = (amount, c) => convertToGbp(amount, c, FX);
 const monthLabel = k => new Date(Number(k.slice(0, 4)), Number(k.slice(5, 7)) - 1, 1).toLocaleString('en-GB', { month: 'short' });
 
 function monthlyBuckets(account, months) {
@@ -322,50 +330,6 @@ function monthlyBuckets(account, months) {
 
 /* ----------------------------------------------------------- overview */
 
-function getSnapshot() {
-  const currencies = new Set();
-  DB.accounts.filter(a => a.verification_status !== 'archived').forEach(a => currencies.add(a.currency));
-  DB.investments.filter(i => i.verification_status !== 'archived').forEach(i => currencies.add(i.currency));
-  
-  const perCur = {};
-  [...currencies].forEach(c => {
-    perCur[c] = {
-      cash: DB.accounts.filter(a => a.verification_status === 'verified' && a.currency === c).reduce((s, a) => s + Number(a.balance), 0),
-      invested: DB.investments.filter(i => i.verification_status === 'verified' && i.currency === c).reduce((s, i) => s + Number(i.current_value), 0)
-    };
-  });
-  
-  const gbpTotal = [...currencies].reduce((s, c) => s + toGbp(perCur[c].cash + perCur[c].invested, c), 0);
-  
-  return {
-    date: todayISO(),
-    netWorth: gbpTotal,
-    perCurrency: perCur
-  };
-}
-
-function getPreviousSnapshot() {
-  try {
-    const stored = localStorage.getItem('hw_snapshots');
-    if (!stored) return null;
-    const snapshots = JSON.parse(stored);
-    const thirtyDaysAgo = iso(addDays(startOfToday(), -30));
-    const closest = snapshots.filter(s => s.date <= thirtyDaysAgo).sort((a, b) => b.date.localeCompare(a.date))[0];
-    return closest || null;
-  } catch { return null; }
-}
-
-function saveSnapshot(snapshot) {
-  try {
-    const stored = localStorage.getItem('hw_snapshots');
-    let snapshots = stored ? JSON.parse(stored) : [];
-    snapshots = snapshots.filter(s => s.date !== snapshot.date);
-    snapshots.push(snapshot);
-    snapshots = snapshots.sort((a, b) => b.date.localeCompare(a.date)).slice(0, 90);
-    localStorage.setItem('hw_snapshots', JSON.stringify(snapshots));
-  } catch {}
-}
-
 function renderOverview() {
   const currencies = new Set();
   DB.accounts.filter(a => a.verification_status !== 'archived').forEach(a => currencies.add(a.currency));
@@ -392,15 +356,18 @@ function renderOverview() {
   });
   const gbpTotal = [...currencies].reduce((s, c) => s + toGbp(perCur[c].cash + perCur[c].invested, c), 0);
   
-  const currentSnapshot = getSnapshot();
-  const prevSnapshot = getPreviousSnapshot();
-  
-  const netWorthDelta = prevSnapshot ? gbpTotal - prevSnapshot.netWorth : 0;
-  const netWorthDeltaPct = prevSnapshot && prevSnapshot.netWorth > 0 ? (netWorthDelta / prevSnapshot.netWorth * 100) : 0;
+  // Compare with the snapshot before the latest one, because the latest normally matches today's balances.
+  const latest = DB.snapshots.at(-1);
+  const prevSnapshot = DB.snapshots.at(-2) || (latest && latest.taken_on < todayISO() ? latest : null);
+  const prevNetWorth = prevSnapshot ? snapshotTotal(prevSnapshot) : 0;
+  const netWorthDelta = prevSnapshot ? gbpTotal - prevNetWorth : 0;
+  const netWorthDeltaPct = prevNetWorth > 0 ? (netWorthDelta / prevNetWorth * 100) : 0;
+  const prevIn = (c, isCash) => prevSnapshot ? prevSnapshot.items.filter(i => i.currency === c && (i.kind === 'account') === isCash).reduce((s, i) => s + i.value, 0) : 0;
+  renderSnapshotCard();
   
   $('netWorthTotal').hidden = !currencies.size;
   if (currencies.size) {
-    const deltaHtml = prevSnapshot ? `<span class="net-delta ${netWorthDelta >= 0 ? 'positive' : 'negative'}">${netWorthDelta >= 0 ? '↑' : '↓'} ${fmt(Math.abs(netWorthDelta), 'GBP', 0)} (${Math.abs(netWorthDeltaPct).toFixed(1)}%) vs last month</span>` : '';
+    const deltaHtml = prevSnapshot ? `<span class="net-delta ${netWorthDelta >= 0 ? 'positive' : 'negative'}">${netWorthDelta >= 0 ? '↑' : '↓'} ${fmt(Math.abs(netWorthDelta), 'GBP', 0)} (${Math.abs(netWorthDeltaPct).toFixed(1)}%) since ${niceDate(prevSnapshot.taken_on)}</span>` : '';
     const perf = DB.investments.filter(i => i.verification_status === 'verified' && Number(i.purchase_value) > 0);
     const retGbp = perf.reduce((s, i) => s + toGbp(Number(i.current_value) - Number(i.purchase_value), i.currency), 0);
     const costGbp = perf.reduce((s, i) => s + toGbp(Number(i.purchase_value), i.currency), 0);
@@ -409,15 +376,13 @@ function renderOverview() {
     $('netWorthTotal').innerHTML = `<div class="net-label">Total net worth <span class="net-conv">converted to £ using ${FX.live ? `ECB rates · ${FX.date}` : 'cached rates (offline)'}</span></div><div class="net-value">${fmt(gbpTotal, 'GBP', 0)}${deltaHtml}</div>${retHtml}`;
   }
   
-  saveSnapshot(currentSnapshot);
-  
   $('currencyGrid').replaceChildren();
   [...currencies].forEach(c => {
     const { cash, invested } = perCur[c];
     const total = cash + invested;
     
-    const prevCash = prevSnapshot && prevSnapshot.perCurrency[c] ? prevSnapshot.perCurrency[c].cash : 0;
-    const prevInvested = prevSnapshot && prevSnapshot.perCurrency[c] ? prevSnapshot.perCurrency[c].invested : 0;
+    const prevCash = prevIn(c, true);
+    const prevInvested = prevIn(c, false);
     const prevTotal = prevCash + prevInvested;
     
     const cashDelta = cash - prevCash;
@@ -444,7 +409,7 @@ function renderOverview() {
     - DB.investments.filter(i => i.verification_status === 'verified').length;
   if (drafts) {
     $('attentionCard').hidden = false;
-    $('attentionText').textContent = `${drafts} saved item${drafts === 1 ? '' : 's'} need${drafts === 1 ? 's' : ''} review before inclusion in totals.`;
+    $('attentionText').textContent = `${drafts} saved item${drafts === 1 ? '' : 's'} ${drafts === 1 ? 'is' : 'are'} not counted in your totals yet. Take a snapshot to confirm the balance${drafts === 1 ? '' : 's'}.`;
   } else $('attentionCard').hidden = true;
 }
 
@@ -452,7 +417,7 @@ function renderAccountsList() {
   const list = $('accountsList');
   list.replaceChildren();
   const visible = DB.accounts.filter(a => a.verification_status !== 'archived');
-  if (!visible.length) { const e = document.createElement('p'); e.className = 'empty'; e.textContent = 'No bank accounts yet — add one in Manage.'; list.append(e); return; }
+  if (!visible.length) { const e = document.createElement('p'); e.className = 'empty'; e.textContent = 'No bank accounts yet — add one under Accounts.'; list.append(e); return; }
   visible.forEach(a => {
     const row = document.createElement('div');
     row.className = 'account-row clickable';
@@ -461,7 +426,7 @@ function renderAccountsList() {
     const copy = document.createElement('div'); copy.className = 'm-copy';
     const name = document.createElement('strong'); name.textContent = a.name;
     const small = document.createElement('small');
-    small.textContent = [a.institution, a.country, a.annual_interest_rate != null ? `${Number(a.annual_interest_rate).toFixed(2)}%${a.rate_type ? ' ' + a.rate_type : ''}` : null, a.verification_status === 'draft' ? 'Needs review' : null].filter(Boolean).join(' · ');
+    small.textContent = [a.institution, a.country, a.annual_interest_rate != null ? `${Number(a.annual_interest_rate).toFixed(2)}%${a.rate_type ? ' ' + a.rate_type : ''}` : null, a.verification_status === 'draft' ? 'Not counted yet' : null].filter(Boolean).join(' · ');
     copy.append(name, small);
     const bal = document.createElement('span'); bal.className = 'm-balance'; bal.textContent = fmt(a.balance, a.currency);
     row.append(logo, copy, bal);
@@ -473,7 +438,7 @@ function renderProvidersList() {
   const list = $('providersList');
   list.replaceChildren();
   const rows = DB.investments.filter(i => i.verification_status !== 'archived');
-  if (!rows.length) { const e = document.createElement('p'); e.className = 'empty'; e.textContent = 'No investments or pensions yet — add them in Manage.'; list.append(e); return; }
+  if (!rows.length) { const e = document.createElement('p'); e.className = 'empty'; e.textContent = 'No investments or pensions yet — add them under Accounts.'; list.append(e); return; }
   const groups = new Map();
   rows.forEach(i => { const k = i.provider || '—'; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(i); });
   groups.forEach((items, provider) => {
@@ -488,7 +453,7 @@ function renderProvidersList() {
       r.onclick = () => openInvestmentModal(i);
       const copy = document.createElement('div'); copy.className = 'm-copy';
       const strong = document.createElement('strong'); strong.textContent = i.name;
-      const small = document.createElement('small'); small.textContent = `${i.account_type === 'pension' ? 'Pension' : 'Investment'} · ${i.market || '—'}${i.verification_status === 'draft' ? ' · Needs review' : ''}`;
+      const small = document.createElement('small'); small.textContent = `${i.account_type === 'pension' ? 'Pension' : 'Investment'} · ${i.market || '—'}${i.verification_status === 'draft' ? ' · Not counted yet' : ''}`;
       copy.append(strong, small);
       const bal = document.createElement('span'); bal.className = 'm-balance'; bal.innerHTML = `${fmt(i.current_value, i.currency)}${gainHtml(i)}`;
       r.append(copy, bal);
@@ -504,35 +469,7 @@ function renderProvidersList() {
 function renderCashflow() {
   const currencies = new Set(DB.accounts.filter(a => a.verification_status !== 'archived').map(a => a.currency));
   
-  // Calculate savings metrics for the header
-  const last30Data = getSpendingData(30);
-  const savingsRate = last30Data.totalIncome > 0 ? ((last30Data.totalIncome - last30Data.totalExpense) / last30Data.totalIncome * 100) : 0;
-  const liquidCash = liquidCashGbp();
-  const monthlyExpense = last30Data.totalExpense;
-  const emergencyMonths = monthlyExpense > 0 ? liquidCash / monthlyExpense : 0;
-  
   $('flowSummary').replaceChildren();
-  
-  // Add savings metrics card first
-  if (last30Data.totalIncome > 0 || last30Data.totalExpense > 0) {
-    const metricsCard = document.createElement('article');
-    metricsCard.className = 'currency-card metrics-card';
-    metricsCard.innerHTML = `
-      <div class="currency-head"><span class="cc-flag">📊</span><span class="cc-name">Financial health</span></div>
-      <div class="cc-lines"><span>Savings rate (last 30 days)</span><b class="${savingsRate < 10 ? 'warn' : savingsRate < 20 ? '' : 'good'}">${savingsRate.toFixed(1)}%</b></div>
-      <div class="cc-lines"><span>Emergency fund coverage</span><b class="${emergencyMonths < 3 ? 'warn' : emergencyMonths < 6 ? '' : 'good'}">${emergencyMonths.toFixed(1)} months</b></div>
-      <small class="metrics-hint">${
-        savingsRate < 10 ? 'Aim to save 10-20% of income. ' : 
-        savingsRate < 20 ? 'Good progress! ' : 
-        'Excellent savings rate! '
-      }${
-        emergencyMonths < 3 ? 'Build 3-6 months of expenses in liquid cash.' :
-        emergencyMonths < 6 ? 'Good emergency fund. Consider 6 months coverage.' :
-        'Strong emergency fund.'
-      }</small>
-    `;
-    $('flowSummary').append(metricsCard);
-  }
   
   [...currencies].forEach(c => {
     const f = currencyFlow(c, 90);
@@ -592,166 +529,156 @@ function renderCashflow() {
   });
 }
 
-/* ----------------------------------------------------------- spending */
+/* ---------------------------------------------------------- snapshots */
 
-let spendingPeriod = 30;
+const niceDate = d => parseDate(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+const changeHtml = (n, currency) => Math.abs(n) < 0.005 ? '<span class="snap-same">no change</span>' : `<span class="${n > 0 ? 'delta-pos' : 'delta-neg'}">${n > 0 ? '+' : '−'}${fmt(Math.abs(n), currency, 2)}</span>`;
 
-function getSpendingData(days) {
-  const cutoff = addDays(startOfToday(), -days);
-  // Totals mix currencies, so they use `gbp`; `amount` stays in the transaction's own currency.
-  const txs = DB.transactions.filter(t => parseDate(t.occurred_on) >= cutoff).map(t => ({ ...t, gbp: toGbp(Number(t.amount), t.currency) }));
-  
-  const expenses = txs.filter(t => t.transaction_type === 'expense');
-  const income = txs.filter(t => t.transaction_type === 'income');
-  
-  const byCategory = {};
-  expenses.forEach(t => {
-    const cat = t.category || 'uncategorised';
-    if (!byCategory[cat]) byCategory[cat] = { total: 0, count: 0, transactions: [] };
-    byCategory[cat].total += t.gbp;
-    byCategory[cat].count++;
-    byCategory[cat].transactions.push(t);
-  });
-  
-  const totalExpense = expenses.reduce((s, t) => s + t.gbp, 0);
-  const totalIncome = income.reduce((s, t) => s + t.gbp, 0);
-  
-  return { expenses, income, byCategory, totalExpense, totalIncome, txs };
+// Everything a snapshot covers, in the order it is shown.
+function snapshotRows() {
+  const live = r => r.verification_status !== 'archived';
+  const investments = DB.investments.filter(live).map(i => ({ row: i, table: 'investments', kind: i.account_type === 'pension' ? 'pension' : 'investment', field: 'current_value', provider: i.provider }));
+  return [
+    ...DB.accounts.filter(live).map(a => ({ row: a, table: 'accounts', kind: 'account', field: 'balance', provider: a.institution })),
+    ...investments.filter(i => i.kind === 'investment'),
+    ...investments.filter(i => i.kind === 'pension')
+  ];
 }
 
-function renderSpending() {
-  const data = getSpendingData(spendingPeriod);
-  const prevData = getSpendingData(spendingPeriod * 2);
-  const prevPeriodExpense = prevData.expenses.filter(t => parseDate(t.occurred_on) < addDays(startOfToday(), -spendingPeriod)).reduce((s, t) => s + t.gbp, 0);
-  
-  const savingsRate = data.totalIncome > 0 ? ((data.totalIncome - data.totalExpense) / data.totalIncome * 100) : 0;
-  const expenseChange = prevPeriodExpense > 0 ? ((data.totalExpense - prevPeriodExpense) / prevPeriodExpense * 100) : 0;
-  
-  const avgDailyExpense = data.totalExpense / spendingPeriod;
-  
-  // Calculate emergency fund coverage
-  const liquidCash = liquidCashGbp();
-  const monthlyExpense = getSpendingData(30).totalExpense;
-  const emergencyMonths = monthlyExpense > 0 ? liquidCash / monthlyExpense : 0;
-  
-  const summary = $('spendingSummary');
-  summary.innerHTML = `
-    <div class="spending-cards">
-      <div class="spending-card">
-        <div class="sc-label">Total spending</div>
-        <div class="sc-value">£${data.totalExpense.toFixed(0)}</div>
-        <div class="sc-delta ${expenseChange > 0 ? 'negative' : 'positive'}">${expenseChange > 0 ? '↑' : '↓'} ${Math.abs(expenseChange).toFixed(1)}% vs previous period</div>
-      </div>
-      <div class="spending-card">
-        <div class="sc-label">Savings rate</div>
-        <div class="sc-value">${savingsRate.toFixed(1)}%</div>
-        <div class="sc-meta">${savingsRate < 10 ? 'Aim for 10-20%' : savingsRate < 20 ? 'Good progress' : 'Excellent'}</div>
-      </div>
-      <div class="spending-card">
-        <div class="sc-label">Daily average</div>
-        <div class="sc-value">£${avgDailyExpense.toFixed(0)}</div>
-        <div class="sc-meta">£${(avgDailyExpense * 7).toFixed(0)}/week · £${(avgDailyExpense * 30).toFixed(0)}/month</div>
-      </div>
-      <div class="spending-card ${emergencyMonths < 3 ? 'warning' : ''}">
-        <div class="sc-label">Emergency fund</div>
-        <div class="sc-value">${emergencyMonths.toFixed(1)} months</div>
-        <div class="sc-meta">${emergencyMonths < 3 ? 'Aim for 3-6 months' : 'Well covered'}</div>
-      </div>
-    </div>
-  `;
-  
-  const breakdown = $('categoryBreakdown');
-  breakdown.replaceChildren();
-  const categories = Object.entries(data.byCategory).sort((a, b) => b[1].total - a[1].total);
-  
-  if (!categories.length) {
-    const e = document.createElement('p');
-    e.className = 'empty';
-    e.textContent = 'No spending data yet. Import statements to see your spending breakdown.';
-    breakdown.append(e);
-  } else {
-    categories.forEach(([cat, info]) => {
-      const pct = data.totalExpense > 0 ? (info.total / data.totalExpense * 100) : 0;
-      const row = document.createElement('div');
-      row.className = 'category-row';
-      row.innerHTML = `
-        <div class="cat-info">
-          <strong>${esc(cat)}</strong>
-          <small>${info.count} transaction${info.count === 1 ? '' : 's'}</small>
-        </div>
-        <div class="cat-bar">
-          <div class="cat-fill" style="width: ${pct}%"></div>
-        </div>
-        <div class="cat-amount">
-          <b>£${info.total.toFixed(0)}</b>
-          <small>${pct.toFixed(1)}%</small>
-        </div>
-      `;
-      breakdown.append(row);
-    });
+function openSnapshotForm() {
+  if (!snapshotsLoaded) return toast('Your snapshots have not loaded. Check your connection and reload the page.');
+  if (!snapshotRows().length) { switchView('manage'); return toast('Add your accounts here first, then take a snapshot.'); }
+  switchView('snapshots');
+  if ($('snapForm').hidden) {
+    $('snapFields').replaceChildren();
+    $('snapForm').hidden = false;
+    renderSnapshotForm();
   }
-  
-  const topExp = $('topExpenses');
-  topExp.replaceChildren();
-  const topTxs = [...data.expenses].sort((a, b) => b.gbp - a.gbp).slice(0, 10);
-  
-  if (!topTxs.length) {
-    const e = document.createElement('p');
-    e.className = 'empty';
-    e.textContent = 'No expenses yet.';
-    topExp.append(e);
-  } else {
-    topTxs.forEach(t => {
-      const acc = DB.accounts.find(a => a.id === t.account_id);
-      const row = document.createElement('div');
-      row.className = 'top-expense-row';
-      row.innerHTML = `
-        <div class="te-date">${t.occurred_on}</div>
-        <div class="te-info">
-          <strong>${esc(t.name)}</strong>
-          <small>${acc ? acc.name : '—'} · ${t.category || 'uncategorised'}</small>
-        </div>
-        <div class="te-amount">${esc(sym(t.currency))}${Number(t.amount).toFixed(2)}</div>
-      `;
-      topExp.append(row);
+  $('snapForm').scrollIntoView({ block: 'start' });
+}
+
+function closeSnapshotForm() {
+  $('snapForm').hidden = true;
+  $('snapFields').replaceChildren();
+}
+
+function renderSnapshotForm() {
+  const rows = snapshotRows();
+  if (!rows.length) return closeSnapshotForm();
+  // Keep what has been typed so far if the accounts are reloaded while the form is open.
+  const typed = new Map([...$('snapFields').querySelectorAll('input')].filter(i => i.value !== i.defaultValue).map(i => [i.dataset.id, i.value]));
+  const headings = { account: 'Bank accounts', investment: 'Investments', pension: 'Pensions' };
+  $('snapFields').innerHTML = rows.map(({ row, kind, field, provider }, i) => `${i && rows[i - 1].kind === kind ? '' : `<h3 class="snap-group">${headings[kind]}</h3>`}
+    <label class="snap-field"><span class="m-copy"><strong>${esc(row.name)}</strong><small>${esc(provider || '')}</small></span>
+      <span class="snap-input"><span>${esc(sym(row.currency))}</span><input type="number" step="any" required data-id="${esc(row.id)}" value="${esc(row[field])}" /></span></label>`).join('');
+  $('snapFields').querySelectorAll('input').forEach(i => { if (typed.has(i.dataset.id)) i.value = typed.get(i.dataset.id); });
+  const today = DB.snapshots.some(s => s.taken_on === todayISO());
+  $('snapHint').textContent = `These are your latest balances. Change the ones that moved, then save.${today ? ' You already took a snapshot today, so saving updates it.' : ''}`;
+  $('snapSave').textContent = today ? 'Update today’s snapshot' : 'Save snapshot';
+  renderSnapshotFormTotal();
+}
+
+function readSnapshotForm() {
+  const inputs = new Map([...$('snapFields').querySelectorAll('input')].map(i => [i.dataset.id, i]));
+  return snapshotRows().map(r => ({ ...r, value: inputs.get(r.row.id)?.valueAsNumber ?? NaN }));
+}
+
+function renderSnapshotFormTotal() {
+  const total = readSnapshotForm().reduce((s, r) => s + toGbp(r.value || 0, r.row.currency), 0);
+  $('snapTotal').textContent = fmt(total, 'GBP', 0);
+}
+
+async function saveSnapshot(event) {
+  event.preventDefault();
+  const btn = $('snapSave');
+  if (btn.disabled) return;
+  const rows = readSnapshotForm();
+  if (rows.some(r => !Number.isFinite(r.value))) return toast('Enter a value for every account. Use 0 if it is empty.');
+  btn.disabled = true;
+  try {
+    await loadRate();
+    const today = todayISO();
+    const existing = DB.snapshots.find(s => s.taken_on === today);
+    const ops = [{ op: 'set', table: 'snapshots', id: existing ? existing.id : dbNewId('snapshots'), data: {
+      taken_on: today,
+      created_at: new Date().toISOString(),
+      rates: { eurPerGbp: FX.eurPerGbp, usdPerGbp: FX.usdPerGbp, date: FX.date },
+      items: rows.map(({ row, kind, provider, value }) => ({ entity_id: row.id, kind, name: row.name, provider: provider || null, currency: row.currency, value, interest_rate: row.annual_interest_rate ?? null }))
+    } }];
+    // The snapshot becomes the current balances, in the same write so the two can never disagree.
+    rows.forEach(({ row, table, field, value }) => {
+      const changed = Number(row[field]) !== value;
+      if (changed || row.verification_status !== 'verified') ops.push({ op: 'update', table, id: row.id, data: { [field]: value, verification_status: 'verified' } });
+      if (changed) ops.push({ op: 'set', table: 'valuations', id: dbNewId('valuations'), data: { entity_type: table === 'accounts' ? 'account' : 'investment', entity_id: row.id, value, recorded_on: today, created_at: new Date().toISOString() } });
     });
+    await dbCommit(ops);
+  } catch (err) {
+    return toast(`Could not save the snapshot: ${err.message || err}`);
+  } finally {
+    btn.disabled = false;
   }
-  
-  const trends = $('spendingTrends');
-  const last30 = getSpendingData(30).totalExpense;
-  const prev30 = getSpendingData(60).expenses.filter(t => parseDate(t.occurred_on) < addDays(startOfToday(), -30)).reduce((s, t) => s + t.gbp, 0);
-  const prev60 = getSpendingData(90).expenses.filter(t => parseDate(t.occurred_on) < addDays(startOfToday(), -60)).reduce((s, t) => s + t.gbp, 0);
-  
-  trends.innerHTML = `
-    <div class="trend-comparison">
-      <div class="trend-bar">
-        <div class="trend-label">Last 30 days</div>
-        <div class="trend-visual">
-          <div class="trend-fill" style="width: 100%"></div>
-          <span>£${last30.toFixed(0)}</span>
-        </div>
-      </div>
-      <div class="trend-bar">
-        <div class="trend-label">Previous 30 days</div>
-        <div class="trend-visual">
-          <div class="trend-fill" style="width: ${prev30 > 0 ? (prev30 / last30 * 100) : 0}%"></div>
-          <span>£${prev30.toFixed(0)}</span>
-        </div>
-      </div>
-      <div class="trend-bar">
-        <div class="trend-label">30 days before that</div>
-        <div class="trend-visual">
-          <div class="trend-fill" style="width: ${prev60 > 0 && last30 > 0 ? (prev60 / last30 * 100) : 0}%"></div>
-          <span>£${prev60.toFixed(0)}</span>
-        </div>
-      </div>
-    </div>
-    <p class="trend-insight">${
-      last30 > prev30 * 1.1 ? `Your spending increased by ${((last30 - prev30) / prev30 * 100).toFixed(1)}% compared to the previous period.` :
-      last30 < prev30 * 0.9 ? `Great! You reduced spending by ${((prev30 - last30) / prev30 * 100).toFixed(1)}% compared to the previous period.` :
-      'Your spending is relatively stable compared to the previous period.'
-    }</p>
-  `;
+  closeSnapshotForm();
+  toast('Snapshot saved.');
+  await refresh();
+}
+
+async function deleteSnapshot(snapshot) {
+  if (!confirm(`Delete the snapshot from ${niceDate(snapshot.taken_on)}? Your current balances stay as they are. This cannot be undone.`)) return;
+  try {
+    await dbDelete('snapshots', snapshot.id);
+  } catch (err) {
+    return toast(`Could not delete: ${err.message || err}`);
+  }
+  toast('Snapshot deleted.');
+  await refresh();
+}
+
+function downloadSnapshots() {
+  const latest = DB.snapshots.at(-1);
+  if (!latest) return toast('Take a snapshot first.');
+  downloadFile(snapshotDocument(DB.snapshots, DB), `happywallet-snapshot-${latest.taken_on}.md`, 'text/markdown');
+}
+
+async function copySnapshots() {
+  if (!DB.snapshots.length) return toast('Take a snapshot first.');
+  try {
+    await navigator.clipboard.writeText(snapshotDocument(DB.snapshots, DB));
+    toast('Copied. Paste it into any AI chat.');
+  } catch {
+    toast('Your browser blocked copying. Use Download instead.');
+  }
+}
+
+function renderSnapshotCard() {
+  const latest = DB.snapshots.at(-1);
+  $('snapCardTitle').textContent = latest ? `Last snapshot: ${niceDate(latest.taken_on)}` : 'Take your first snapshot';
+  $('snapCardText').textContent = latest
+    ? 'Take a new one whenever you like, or download your snapshots to ask any AI for advice.'
+    : 'Record what is in each account today. You can then download it and ask any AI for advice.';
+  $('snapCardDownload').hidden = !latest;
+}
+
+function renderSnapshots() {
+  if (!$('snapForm').hidden) renderSnapshotForm();
+  $('snapDownloadPanel').hidden = !DB.snapshots.length;
+  const list = $('snapHistory');
+  list.replaceChildren();
+  if (!DB.snapshots.length) {
+    list.append(Object.assign(document.createElement('p'), { className: 'empty', textContent: snapshotsLoaded ? 'No snapshots yet.' : 'Your snapshots could not be loaded.' }));
+    return;
+  }
+  for (let n = DB.snapshots.length - 1; n >= 0; n--) {
+    const s = DB.snapshots[n], prev = DB.snapshots[n - 1];
+    const { items, removed } = compareSnapshots(s, prev);
+    const el = document.createElement('details');
+    el.className = 'snap-item';
+    el.innerHTML = `<summary><strong>${niceDate(s.taken_on)}</strong><span class="snap-change">${prev ? changeHtml(snapshotTotal(s) - snapshotTotal(prev), 'GBP') : 'first snapshot'}</span><b>${fmt(snapshotTotal(s), 'GBP', 0)}</b></summary>
+      ${items.map(i => `<div class="snap-line"><span class="m-copy"><strong>${esc(i.name)}</strong><small>${esc(i.provider || '')}</small></span><span class="snap-change">${!prev ? '' : i.change === null ? 'new' : changeHtml(i.change, i.currency)}</span><b>${fmt(i.value, i.currency, 2)}</b></div>`).join('')}
+      ${removed.length ? `<p class="snap-removed">No longer included: ${removed.map(i => `${esc(i.name)} (${fmt(i.value, i.currency, 2)})`).join(', ')}</p>` : ''}
+      <div class="m-actions"><button class="delete" type="button">Delete snapshot</button></div>`;
+    el.querySelector('.delete').onclick = () => deleteSnapshot(s);
+    list.append(el);
+  }
 }
 
 /* ------------------------------------------------------------- manage */
@@ -762,17 +689,16 @@ function switchManageTab(tab) {
   $('tab-accounts').hidden = tab !== 'accounts';
   $('tab-investments').hidden = tab !== 'investments';
   $('tab-pensions').hidden = tab !== 'pensions';
-  $('tab-categories').hidden = tab !== 'categories';
+  $('tab-backup').hidden = tab !== 'backup';
 }
 
 function renderManage() {
   renderManageAccounts();
   renderManageGrouped('manageInvestments', DB.investments.filter(i => i.account_type !== 'pension'));
   renderManageGrouped('managePensions', DB.investments.filter(i => i.account_type === 'pension'));
-  renderCategories();
 }
 
-function groupBadge(status) { const el = document.createElement('span'); el.className = `status-badge ${status}`; el.textContent = status; return el; }
+function draftBadge(row) { if (row.verification_status !== 'draft') return []; const el = document.createElement('span'); el.className = 'status-badge draft'; el.textContent = 'not counted yet'; return [el]; }
 
 function renderManageAccounts() {
   const list = $('manageAccounts'); list.replaceChildren();
@@ -789,12 +715,11 @@ function renderManageAccounts() {
     const bal = document.createElement('span'); bal.className = 'm-balance'; bal.textContent = fmt(a.balance, a.currency);
     const actions = document.createElement('div'); actions.className = 'm-actions';
     const ed = document.createElement('button'); ed.textContent = 'Edit'; ed.onclick = () => openAccountModal(a);
-    const st = document.createElement('button'); st.textContent = 'Statement'; st.onclick = () => openStatementsPage(a);
-    actions.append(ed, st);
-    if (a.verification_status === 'draft') { const v = document.createElement('button'); v.className = 'verify'; v.textContent = 'Verify'; v.onclick = () => setVerified('account', a); actions.append(v); }
+    actions.append(ed);
+    if (a.verification_status === 'draft') { const v = document.createElement('button'); v.className = 'verify'; v.textContent = 'Count it'; v.onclick = () => setVerified('account', a); actions.append(v); }
     const del = document.createElement('button'); del.className = 'delete'; del.textContent = 'Delete'; del.onclick = () => deleteRow('account', a);
     actions.append(del);
-    row.append(logo, copy, bal, groupBadge(a.verification_status), actions);
+    row.append(logo, copy, bal, ...draftBadge(a), actions);
     list.append(row);
   });
 }
@@ -822,162 +747,24 @@ function renderManageGrouped(containerId, rows) {
       const actions = document.createElement('div'); actions.className = 'm-actions';
       const ed = document.createElement('button'); ed.textContent = 'Edit'; ed.onclick = () => openInvestmentModal(i);
       actions.append(ed);
-      if (i.verification_status === 'draft') { const v = document.createElement('button'); v.className = 'verify'; v.textContent = 'Verify'; v.onclick = () => setVerified('investment', i); actions.append(v); }
+      if (i.verification_status === 'draft') { const v = document.createElement('button'); v.className = 'verify'; v.textContent = 'Count it'; v.onclick = () => setVerified('investment', i); actions.append(v); }
       const del = document.createElement('button'); del.className = 'delete'; del.textContent = 'Delete'; del.onclick = () => deleteRow('investment', i);
       actions.append(del);
-      row.append(copy, bal, groupBadge(i.verification_status), actions);
+      row.append(copy, bal, ...draftBadge(i), actions);
       g.append(row);
     });
     list.append(g);
   });
 }
 
-/* ------------------------------------------------------------- advice */
-
-const adviceState = { messages: [], snapshot: '', busy: false };
-
-function buildSnapshot() {
-  const L = [];
-  const today = todayISO();
-  const accs = DB.accounts.filter(a => a.verification_status !== 'archived');
-  const invs = DB.investments.filter(i => i.verification_status !== 'archived');
-  const recs = DB.recurring.filter(r => r.active);
-  L.push('Compiled in the user\'s browser on ' + today + '. Values are the latest known/recorded. Draft and archived records are excluded from totals.');
-  const curr = new Set([...accs.map(a => a.currency), ...invs.map(i => i.currency)]);
-  if (curr.size) {
-    L.push('');
-    L.push('REFERENCE RATES: ' + [`£1 = €${FX.eurPerGbp}`, `€1 = £${FX.gbpPerEur}`].concat(FX.usdPerGbp ? [`£1 = $${FX.usdPerGbp}`] : []).join(' · ') + (FX.date ? ` as of ${FX.date}` : ' (offline cached)'));
-    L.push('');
-    let gbp = 0;
-    L.push('NET WORTH BY CURRENCY (verified only):');
-    curr.forEach(c => {
-      const cash = accs.filter(a => a.verification_status === 'verified' && a.currency === c).reduce((s, a) => s + Number(a.balance), 0);
-      const inv = invs.filter(i => i.verification_status === 'verified' && i.currency === c).reduce((s, i) => s + Number(i.current_value), 0);
-      L.push('  ' + c + ': cash ' + fmt(cash, c, 0) + ' + invested ' + fmt(inv, c, 0));
-      gbp += toGbp(cash + inv, c);
-    });
-    L.push('  Combined total ≈ ' + fmt(gbp, 'GBP', 0) + ' (converted at reference rate)');
-  }
-  if (accs.length) {
-    L.push('');
-    L.push('ACCOUNTS:');
-    accs.forEach(a => L.push('  • ' + a.name + ' [' + a.verification_status + ']' + (a.institution ? ' · ' + a.institution : '') + ' ' + (a.country || '') + ' ' + a.currency + ': ' + fmt(a.balance, a.currency, 0) + (a.annual_interest_rate != null ? ' · interest ' + Number(a.annual_interest_rate).toFixed(2) + '%' + (a.interest_payout_frequency ? ' paid ' + a.interest_payout_frequency : '') : '')));
-  }
-  if (invs.length) {
-    L.push('');
-    L.push('INVESTMENTS / PENSIONS:');
-    invs.forEach(i => L.push('  • ' + i.name + ' (' + i.account_type + ') via ' + (i.provider || '—') + (i.market ? ', ' + i.market : '') + ' · ' + i.currency + ': ' + fmt(i.current_value, i.currency, 0) + (i.div_yield != null ? ' · dividend yield ' + Number(i.div_yield).toFixed(2) + '%' : '')));
-  }
-  if (recs.length) {
-    L.push('');
-    L.push('RECURRING (monthly, projected):');
-    recs.forEach(r => L.push('  ' + (r.kind === 'salary' ? '+' : '−') + ' ' + r.name + ' (' + r.kind + ') ' + fmt(r.amount, r.currency, 0) + ' → ' + (accountById(r.account_id)?.name || 'unknown account')));
-  }
-  if (accs.length) {
-    L.push('');
-    L.push('3-MONTH PROJECTION (monthly roll-up):');
-    accs.forEach(a => {
-      const b = monthlyBuckets(a, 3);
-      const bad = b.some(x => x.min < -0.005 || x.end < -0.005);
-      L.push('  • ' + a.name + ': ' + b.map(x => x.label + ' ' + (x.net > 0 ? '+' : '') + fmt(x.net, a.currency, 0) + '/end ' + fmt(x.end, a.currency, 0)).join(', ') + (bad ? '   ⚠ MAY GO NEGATIVE' : ''));
-    });
-  }
-  const txn = DB.transactions || [];
-  if (txn.length) {
-    const cats = new Map();
-    txn.forEach(t => {
-      const k = t.category || 'uncategorised';
-      const v = cats.get(k) || { in: 0, out: 0 };
-      const val = toGbp(Number(t.amount), t.currency);
-      if (t.transaction_type === 'income') v.in += val; else v.out += val;
-      cats.set(k, v);
-    });
-    L.push('');
-    L.push('SPENDING & INCOME BY CATEGORY (imported statements, approx. GBP):');
-    [...cats.entries()].sort((x, y) => (y[1].out + y[1].in) - (x[1].out + x[1].in)).slice(0, 12).forEach(([k, v]) => L.push('  • ' + k + ': in ' + (v.in ? fmt(v.in, 'GBP', 0) : '—') + ', out ' + (v.out ? fmt(v.out, 'GBP', 0) : '—')));
-  }
-  return L.join('\n');
-}
-
-function renderAdviceBody(text) {
-  const escape = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const withBold = s => escape(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-  const out = document.createElement('div');
-  let list = null;
-  const close = () => { if (list) { out.append(list); list = null; } };
-  String(text).split('\n').forEach(line => {
-    const t = line.trim();
-    if (/^[-•*]\s+/.test(t)) {
-      if (!list) { list = document.createElement('ul'); }
-      const li = document.createElement('li'); li.innerHTML = withBold(t.replace(/^[-•*]\s+/, '')); list.append(li);
-    } else if (/^\d+[.)]\s+/.test(t)) {
-      if (!list) { list = document.createElement('ol'); }
-      const li = document.createElement('li'); li.innerHTML = withBold(t.replace(/^\d+[.)]\s+/, '')); list.append(li);
-    } else {
-      close();
-      if (!t) return;
-      const p = document.createElement('p'); p.innerHTML = withBold(t); out.append(p);
-    }
-  });
-  close();
-  return out;
-}
-
-function appendAdviceMsg(role, text) {
-  const box = $('adviceMessages');
-  const wrap = document.createElement('div'); wrap.className = 'chat-msg ' + role;
-  const bubble = document.createElement('div'); bubble.className = 'bubble';
-  if (role === 'user') bubble.textContent = text;
-  else bubble.append(renderAdviceBody(text));
-  wrap.append(bubble);
-  box.append(wrap);
-  box.scrollTop = box.scrollHeight;
-}
-
-function setAdviceBusy(busy) {
-  adviceState.busy = busy;
-  $('adviceSend').disabled = busy;
-  $('adviceInput').disabled = busy;
-  $('adviceBusy').hidden = !busy;
-}
-
-async function sendAdvice(forcedText) {
-  const text = (forcedText != null ? forcedText : $('adviceInput').value).trim();
-  if (!text || adviceState.busy) return;
-  appendAdviceMsg('user', text);
-  adviceState.messages.push({ role: 'user', content: text });
-  $('adviceInput').value = '';
-  setAdviceBusy(true);
-  try {
-    const data = await invokeAI('advice', {
-      messages: adviceState.messages.slice(-12), snapshot: adviceState.snapshot
-    });
-    if (data && data.error) throw new Error(typeof data.error === 'string' ? data.error : 'The AI assistant errored.');
-    const reply = data && data.reply ? data.reply : '(no reply received)';
-    adviceState.messages.push({ role: 'assistant', content: reply });
-    appendAdviceMsg('assistant', reply);
-  } catch (err) {
-    toast('AI advice failed: ' + (err.message || err));
-  } finally {
-    setAdviceBusy(false);
-  }
-}
-
-async function startAdvice() {
-  if (adviceState.busy) return;
-  adviceState.messages = [];
-  adviceState.snapshot = buildSnapshot();
-  $('adviceIntro').hidden = true;
-  $('adviceChat').hidden = false;
-  await sendAdvice('Analyse my whole financial picture and give me a prioritised plain-English assessment: anything worth flagging first (including projected negative months), a sensible emergency buffer, and the 2–3 most impactful next steps. Reference the actual numbers.');
-}
-
 /* -------------------------------------------------------------- views */
 
+const VIEWS = { overview: 'Overview', snapshots: 'Snapshots', cashflow: 'Cash flow', manage: 'Accounts' };
+
 function switchView(view) {
-  ['overview', 'spending', 'cashflow', 'manage', 'statements', 'advice', 'more'].forEach(v => { $('view-' + v).hidden = v !== view; });
+  Object.keys(VIEWS).forEach(v => { $('view-' + v).hidden = v !== view; });
   document.querySelectorAll('[data-view]').forEach(el => el.classList.toggle('active', el.getAttribute('data-view') === view));
-  $('viewTitle').textContent = view[0].toUpperCase() + view.slice(1);
+  $('viewTitle').textContent = VIEWS[view];
 }
 
 /* ------------------------------------------------------------- modals */
@@ -1020,8 +807,6 @@ function openInvestmentModal(inv = null) {
   $('iDivYield').value = inv ? (inv.div_yield ?? '') : '';
   $('iPurchaseValue').value = inv && inv.purchase_value != null ? inv.purchase_value : '';
   $('iPurchaseDate').value = inv ? (inv.purchase_date || '') : '';
-  $('lInvPurchaseValue').hidden = !investmentPerfAvailable;
-  $('lInvPurchaseDate').hidden = !investmentPerfAvailable;
   openModal('investmentModal');
 }
 
@@ -1054,7 +839,7 @@ async function saveAccount() {
   const name = $('aName').value.trim();
   const balance = Number($('aBalance').value);
   if (!name) return $('aName').focus();
-  if (!Number.isFinite(balance) || balance < 0) return $('aBalance').focus();
+  if ($('aBalance').value === '' || !Number.isFinite(balance)) return $('aBalance').focus();
   const rate = $('aRate').value;
   const payload = {
     name, institution: $('aInstitution').value.trim() || null,
@@ -1069,7 +854,7 @@ async function saveAccount() {
     if (editing.id) {
       await dbUpdate('accounts', editing.id, payload);
     } else {
-      id = (await dbInsert('accounts', { ...payload, verification_status: 'draft' })).id;
+      id = (await dbInsert('accounts', { ...payload, verification_status: 'verified' })).id;
     }
   } catch (err) {
     return toast(`Could not save account: ${err.message || err}`);
@@ -1077,7 +862,7 @@ async function saveAccount() {
   const prev = latestValuation('account', id);
   const valDate = $('aValueDate').value || todayISO();
   if (!editing.id || !prev || Number(prev.value) !== balance) await recordValuation('account', id, balance, valDate);
-  toast(editing.id ? 'Account updated.' : 'Account saved (draft).');
+  toast(editing.id ? 'Account updated.' : 'Account saved.');
   closeModal('accountModal');
   await refresh();
 }
@@ -1092,8 +877,6 @@ async function saveInvestment() {
   const dy = $('iDivYield').value;
   const pv = $('iPurchaseValue').value;
   const pd = $('iPurchaseDate').value;
-  const wantsPurchase = pv !== '' || pd !== '';
-  if (wantsPurchase && !investmentPerfAvailable) return toast('Purchase tracking is not available for this account type.');
   const payload = {
     name,
     provider: provider || null,
@@ -1102,14 +885,15 @@ async function saveInvestment() {
     current_value: value,
     account_type: isPension ? 'pension' : 'investment',
     div_yield: dy === '' ? null : Number(dy),
-    ...(investmentPerfAvailable ? { purchase_value: pv === '' ? null : Number(pv), purchase_date: pd === '' ? null : pd } : null)
+    purchase_value: pv === '' ? null : Number(pv),
+    purchase_date: pd === '' ? null : pd
   };
   let id = editing.id;
   try {
     if (editing.id) {
       await dbUpdate('investments', editing.id, payload);
     } else {
-      id = (await dbInsert('investments', { ...payload, verification_status: 'draft' })).id;
+      id = (await dbInsert('investments', { ...payload, verification_status: 'verified' })).id;
     }
   } catch (err) {
     return toast(`Could not save: ${err.message || err}`);
@@ -1117,7 +901,7 @@ async function saveInvestment() {
   const prev = latestValuation('investment', id);
   const valDate = $('iValueDate').value || todayISO();
   if (!editing.id || !prev || Number(prev.value) !== value) await recordValuation('investment', id, value, valDate);
-  toast(editing.id ? 'Updated.' : (isPension ? 'Pension saved (draft).' : 'Investment saved (draft).'));
+  toast(editing.id ? 'Updated.' : (isPension ? 'Pension saved.' : 'Investment saved.'));
   closeModal('investmentModal');
   await refresh();
 }
@@ -1149,937 +933,6 @@ async function saveRecurring() {
   await refresh();
 }
 
-/* --------------------------------------------------------- statements */
-
-let statementAccount = null;
-let sCsvText = '';
-let stmtPreview = null;
-let stmtCats = [];
-let stmtKeep = [];
-let histSort = { key: 'date', dir: 1 };
-let histQ = '';
-let histAccount = 'all';
-let histCategory = 'all';
-let histDupOnly = false;
-let histSel = new Set();
-let histBulkCat = '';
-
-const normPayee = s => String(s || '').toLowerCase().trim().replace(/\s+/g, ' ').replace(/[.,'";:-]+$/g, '').trim();
-
-const DEFAULT_CATEGORIES = ['Groceries', 'Dining & takeaways', 'Subscriptions', 'Transport', 'Shopping', 'Bills & utilities', 'Housing', 'Health & fitness', 'Healthcare', 'Leisure', 'Income', 'Cash & transfers', 'Bank fees & charges', 'uncategorised'];
-
-let CATEGORIES = [...DEFAULT_CATEGORIES];
-let categoriesDbAvailable = false;
-let KEYWORD_RULES = [];
-
-const DEFAULT_RULES = [
-  [/tesco|sainsbury|asda|aldi|lidl|morrisons|waitrose|co-op|coop|iceland|supermarkt|jumbo|albert heijn|delhaize|avondwinkel|bazaar/i, 'Groceries'],
-  [/pret|starbucks|costa|cafe|restaurant|diner|deliveroo|just eat|ubereats|uber eats|takeaway|domino|mcdonald|kfc|subway|bakery|nando|greggs|wetherspoon|supper|brunch/i, 'Dining & takeaways'],
-  [/netflix|spotify|apple\.com|apple music|disney\+|prime video|youtube|now tv|audible|paramount|hbo|pixvault/i, 'Subscriptions'],
-  [/shell|esso|bp|texaco|petrol|fuel|station|trainline|ov-chipkaart|rail|bus|uber|bolt|taxi|expedia|ryanair|easyjet|klm|national express|deutsche bahn|parking|tfl|engine|garage/i, 'Transport'],
-  [/amazon|ebay|argos|ikea|zalando|asos|next|h&m|dixons|currys|department|retail|clothing|shoes|homebase|b&q|furniture|jewellery|giftshop/i, 'Shopping'],
-  [/water|electric|gas|edf|e\.on|british gas|bulb|octopus|essent|nuon|vandebron|etna|energy|broadband|virgin media|sky|ee |vodafone|three|o2|council|council tax|utilit|wifi|internet|dns/i, 'Bills & utilities'],
-  [/rent|lease|landlord|tenan|mortgage|housing|service charge|homeserve|maintenance|flat/i, 'Housing'],
-  [/gym|fitness|peloton|strava|sport|trampoline|yoga|league/i, 'Health & fitness'],
-  [/pharmac|chemist|boots|nhs|dentist|optician|hospital|surgery|physio|doctor|clinic|medicin/i, 'Healthcare'],
-  [/gift|donation|charity|cineworld|cinema|hobby|leisure|museum|ticketmaster|eventbrite|bowling|theatre/i, 'Leisure'],
-  [/fee|charge|interest|kosten|admin|advies|abo/i, 'Bank fees & charges'],
-  [/salary|wage|payroll|salaris|loon|income|pensioen/i, 'Income'],
-  [/transfer|contant|atm|cash|withdrawal|pin|overtime|spaar/i, 'Cash & transfers']
-];
-
-const parseKeywordsVal = s => parseKeywords(s).join(', ');
-
-function applyCategoryRows(rows) {
-  DB.categories = rows.slice().sort((a, b) => a.name.localeCompare(b.name));
-  CATEGORIES = DB.categories.map(c => c.name);
-  if (!CATEGORIES.includes('uncategorised')) CATEGORIES.push('uncategorised');
-  KEYWORD_RULES = buildRules(DB.categories);
-}
-
-async function seedDefaultCategories() {
-  const u = uid();
-  if (!u) return;
-  const seeded = [
-    ['Groceries', 'tesco, sainsbury, asda, aldi, lidl, morrisons, waitrose, co-op, coop, iceland, supermarkt, jumbo, albert heijn, delhaize, avondwinkel, bazaar'],
-    ['Dining & takeaways', 'pret, starbucks, costa, cafe, restaurant, diner, deliveroo, just eat, ubereats, uber eats, takeaway, domino, mcdonald, kfc, subway, bakery, nando, greggs, wetherspoon, supper, brunch'],
-    ['Subscriptions', 'netflix, spotify, apple.com, apple music, disney+, prime video, youtube, now tv, audible, paramount, hbo, pixvault'],
-    ['Transport', 'shell, esso, texaco, petrol, fuel, trainline, ov-chipkaart, rail, uber, bolt, taxi, expedia, ryanair, easyjet, klm, national express, deutsche bahn, parking, tfl, engine, garage'],
-    ['Shopping', 'amazon, ebay, argos, ikea, zalando, asos, next, h&m, dixons, currys, department, retail, clothing, shoes, homebase, b&q, furniture, jewellery, giftshop'],
-    ['Bills & utilities', 'water, electric, british gas, bulb, octopus, essent, nuon, vandebron, etna, energy, broadband, virgin media, sky, vodafone, three, council, council tax, utilit, wifi, internet, dns'],
-    ['Housing', 'rent, lease, landlord, tenan, mortgage, housing, service charge, homeserve, maintenance, flat'],
-    ['Health & fitness', 'gym, fitness, peloton, strava, sport, trampoline, yoga, league'],
-    ['Healthcare', 'pharmac, chemist, boots, nhs, dentist, optician, hospital, surgery, physio, doctor, clinic, medicin'],
-    ['Leisure', 'gift, donation, charity, cineworld, cinema, hobby, leisure, museum, ticketmaster, eventbrite, bowling, theatre'],
-    ['Income', 'salary, wage, payroll, salaris, loon, income, pensioen'],
-    ['Cash & transfers', 'transfer, contant, atm, cash, withdrawal, overtime, spaar'],
-    ['Bank fees & charges', 'fee, charge, interest, kosten, admin, advies, abo'],
-    ['uncategorised', '']
-  ];
-  try { await dbBulkAdd('hw_categories', seeded.map(([name, keywords]) => ({ name, keywords }))); }
-  catch (e) { toast('Could not seed categories: ' + (e.message || e)); }
-}
-
-async function loadCategories() {
-  let rows = await dbList('hw_categories');
-  if (!rows.length) {
-    await seedDefaultCategories();
-    rows = await dbList('hw_categories');
-  }
-  categoriesDbAvailable = true;
-  applyCategoryRows(rows);
-}
-
-async function reloadCategories() {
-  if (!categoriesDbAvailable) return;
-  applyCategoryRows(await dbList('hw_categories'));
-  renderManage();
-}
-
-const categorise = desc => {
-  const s = String(desc || '').toLowerCase();
-  if (categoriesDbAvailable) return matchCategory(KEYWORD_RULES, s);
-  for (const [re, cat] of DEFAULT_RULES) if (re.test(s)) return cat;
-  return 'uncategorised';
-};
-
-const categoryOptions = selected => CATEGORIES.map(c => `<option value="${esc(c)}"${c === selected ? ' selected' : ''}>${esc(c)}</option>`).join('');
-
-async function saveCategoryRecord(row, nameRaw, kwsRaw) {
-  const name = String(nameRaw || '').trim();
-  const kws = parseKeywordsVal(kwsRaw);
-  const clash = (DB.categories || []).some(c => c.name.toLowerCase() === name.toLowerCase());
-  if (!name) return toast('Give the category a name.');
-  if (!row) {
-    if (clash) return toast('That category already exists.');
-    try {
-      await dbInsert('hw_categories', { name, keywords: kws });
-    } catch (err) {
-      return toast('Could not add category: ' + (err.message || err));
-    }
-    toast(`Added category "${name}".`);
-    return reloadCategories();
-  }
-  if (name !== row.name) {
-    if (row.name === 'uncategorised') return toast('"uncategorised" cannot be renamed.');
-    if (clash) return toast('Another category already uses that name.');
-    const oldName = row.name;
-    const affected = (DB.transactions || []).filter(t => t.category === oldName);
-    try {
-      await dbUpdate('hw_categories', row.id, { name, keywords: kws });
-    } catch (err) {
-      return toast('Could not rename category: ' + (err.message || err));
-    }
-    if (affected.length) {
-      try {
-        await Promise.all(affected.map(t => dbUpdate('transactions', t.id, { category: name })));
-        toast(`Renamed to "${name}" and re-labelled ${affected.length} transaction${affected.length === 1 ? '' : 's'}.`);
-      } catch (err) {
-        toast('Transactions not re-labelled: ' + (err.message || err));
-      }
-    } else toast(`Renamed to "${name}".`);
-    return reloadCategories();
-  }
-  if (parseKeywordsVal(row.keywords) !== kws) {
-    try {
-      await dbUpdate('hw_categories', row.id, { keywords: kws });
-    } catch (err) {
-      return toast('Could not save keywords: ' + (err.message || err));
-    }
-    toast(row.name === 'uncategorised' ? '"uncategorised" keywords saved.' : 'Keywords saved.');
-    return reloadCategories();
-  }
-  toast('Nothing changed.');
-}
-
-async function deleteCategory(cat) {
-  if (cat.name === 'uncategorised') return;
-  const affected = (DB.transactions || []).filter(t => t.category === cat.name);
-  const n = affected.length;
-  if (!confirm(`Delete category "${cat.name}"${n ? ` and re-label ${n} transaction${n === 1 ? '' : 's'} to "uncategorised"` : ''}? This cannot be undone.`)) return;
-  try {
-    await dbDelete('hw_categories', cat.id);
-  } catch (err) {
-    return toast('Could not delete category: ' + (err.message || err));
-  }
-  if (n) {
-    try {
-      await Promise.all(affected.map(t => dbUpdate('transactions', t.id, { category: 'uncategorised' })));
-    } catch (err) {
-      toast('Transactions could not be re-labelled: ' + (err.message || err));
-    }
-  }
-  toast(`Deleted category "${cat.name}".`);
-  await reloadCategories();
-}
-
-function renderCategoryEditor(row) {
-  const list = $('manageCategories');
-  document.querySelectorAll('#manageCategories .cat-edit').forEach(el => el.remove());
-  const wrap = document.createElement('div');
-  wrap.className = 'cat-edit';
-  wrap.innerHTML = `<div class="cat-edit-fields">
-      <input id="ceName" type="text" maxlength="60" placeholder="Category name" aria-label="Category name" value="${esc(row && row.name !== 'uncategorised' ? row.name : '')}" />
-      <input id="ceKws" type="text" placeholder="Classify via keywords: comma separated, e.g. tesco, albert heijn" aria-label="Classification keywords" value="${esc(row ? (row.keywords || '') : '')}" />
-    </div>
-    <p class="imp-hint">Keywords match against imported statement descriptions from the start of a word (case-insensitive, longer matches win; keywords of three letters or fewer must be the whole word). No keywords means imports of it fall back to "uncategorised".</p>
-    <div class="m-actions">
-      <button class="save-button" data-ce-save type="button">${row ? 'Save' : 'Add'}</button>
-      <button class="ghost-button" data-ce-cancel type="button">Cancel</button>
-    </div>`;
-  wrap.querySelector('[data-ce-save]').onclick = async () => {
-    wrap.querySelector('[data-ce-save]').disabled = true;
-    await saveCategoryRecord(row, wrap.querySelector('#ceName').value, wrap.querySelector('#ceKws').value);
-  };
-  wrap.querySelector('[data-ce-cancel]').onclick = () => { renderCategories(); };
-  list.prepend(wrap);
-  wrap.querySelector('#ceName').focus();
-}
-
-function renderCategories() {
-  const list = $('manageCategories');
-  const hint = $('categoriesHint');
-  if (!categoriesDbAvailable) {
-    hint.hidden = false;
-    hint.textContent = 'Category management is unavailable right now — the built-in default list is in use meanwhile.';
-    list.replaceChildren();
-    return;
-  }
-  hint.hidden = true;
-  list.replaceChildren();
-  const usage = {};
-  (DB.transactions || []).forEach(t => { usage[t.category || 'uncategorised'] = (usage[t.category || 'uncategorised'] || 0) + 1; });
-  (DB.categories || []).forEach(c => {
-    const row = document.createElement('div'); row.className = 'manage-row';
-    const logo = document.createElement('div'); logo.className = 'bank-logo'; logo.textContent = c.name.charAt(0).toUpperCase();
-    const copy = document.createElement('div'); copy.className = 'm-copy';
-    const strong = document.createElement('strong'); strong.textContent = c.name;
-    const small = document.createElement('small'); small.textContent = c.keywords ? `classify: ${parseKeywordsVal(c.keywords)}` : (c.name === 'uncategorised' ? 'catch-all for unmatched imports' : 'no keywords — unmatched');
-    copy.append(strong, small);
-    const bal = document.createElement('span'); bal.className = 'm-balance'; bal.innerHTML = `<small>${usage[c.name] || 0} tx</small>`;
-    const actions = document.createElement('div'); actions.className = 'm-actions';
-    const ed = document.createElement('button'); ed.textContent = 'Edit'; ed.onclick = () => renderCategoryEditor(c);
-    actions.append(ed);
-    if (c.name !== 'uncategorised') {
-      const del = document.createElement('button'); del.className = 'delete'; del.textContent = 'Delete';
-      del.onclick = () => deleteCategory(c).then(() => renderCategories());
-      actions.append(del);
-    }
-    row.append(logo, copy, bal, actions);
-    list.append(row);
-  });
-  if (!list.children.length) { const e = document.createElement('p'); e.className = 'empty'; e.textContent = 'No categories yet — add one above.'; list.append(e); }
-}
-
-async function updateCategory(id, category) {
-  try {
-    await dbUpdate('transactions', id, { category });
-  } catch (err) {
-    return toast('Could not update category: ' + (err.message || err));
-  }
-  toast('Category updated.');
-}
-const median = arr => { const s = [...arr].sort((a, b) => a - b); const m = Math.floor(s.length / 2); return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
-const stdev = arr => { const mu = arr.reduce((a, b) => a + b, 0) / arr.length; return Math.sqrt(arr.reduce((a, b) => a + (b - mu) ** 2, 0) / arr.length); };
-
-function parseCsv(text) {
-  const delim = text.includes(';') ? ';' : text.includes('\t') ? '\t' : ',';
-  const rows = [];
-  let cur = [], field = '', inQ = false;
-  const push = () => { cur.push(field); field = ''; };
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (inQ) {
-      if (ch === '"') { if (text[i + 1] === '"') { field += '"'; i++; } else inQ = false; }
-      else field += ch;
-    } else if (ch === '"') inQ = true;
-    else if (ch === delim) push();
-    else if (ch === '\n' || ch === '\r') {
-      if (ch === '\r' && text[i + 1] === '\n') i++;
-      push(); if (cur.some(c => c.trim() !== '')) rows.push(cur); cur = []; field = '';
-    } else field += ch;
-  }
-  push(); if (cur.some(c => c.trim() !== '')) rows.push(cur);
-  return rows;
-}
-
-function toIsoDate(v) {
-  const s0 = String(v || '').trim();
-  if (!s0) return null;
-  const dateTok = s0.split(/[\sT]/)[0];
-  for (const s of dateTok && dateTok !== s0 ? [s0, dateTok] : [s0]) {
-    let m = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
-    if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
-    m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
-    if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
-    m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2})$/);
-    if (m) return `20${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
-    m = s.match(/^(\d{4})(\d{2})(\d{2})$/);
-    if (m) return `${m[1]}-${m[2]}-${m[3]}`;
-    const months = { jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06', jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12' };
-    m = s.match(/^(\d{1,2})[.\s-]([a-zA-Z]{3,9})[.\s-](\d{2,4})$/);
-    if (m) {
-      const mo = months[String(m[2]).toLowerCase().slice(0, 3)];
-      if (mo) return `${m[3].length === 2 ? '20' + m[3] : m[3]}-${mo}-${m[1].padStart(2, '0')}`;
-    }
-  }
-  return null;
-}
-
-function csvIndexes(headers) {
-  const cols = headers.map(h => String(h || '').replace(/["']/g, '').toLowerCase().replace(/\s+/g, ' ').trim());
-  const find = re => cols.findIndex(c => re.test(c));
-  return {
-    cols,
-    dateCol: find(/^(datum|transactiedatum|valutadatum|date|transaction date|posted|book(ing)? date|date of posting)(\s*\(.*\))?$/),
-    descCol: find(/^(omschrijving|beschrijving|naam \/ omschrijving|description|transaction description|narration|payee|naam|tegenpartij|counter party|counterparty|details|reference|ref|name)$/),
-    amountCol: find(/^(bedrag|amount|value)(\s*\(.*\))?$/),
-    debitCol: find(/^(debit|debit amount|af|af bedrag)$/),
-    creditCol: find(/^(credit|credit amount|bij|bij bedrag)$/),
-    afbijCol: find(/^af.?bij(\s*\(.*\))?$/)
-  };
-}
-
-function rowAmount(row, x, decimal) {
-  if (x.debitCol >= 0 && x.creditCol >= 0) {
-    const d = toNumber(row[x.debitCol], decimal), c = toNumber(row[x.creditCol], decimal);
-    if (!Number.isNaN(d) && d !== 0) return -Math.abs(d);
-    if (!Number.isNaN(c) && c !== 0) return Math.abs(c);
-  }
-  if (x.amountCol >= 0) {
-    const a = toNumber(row[x.amountCol], decimal);
-    if (!Number.isNaN(a)) {
-      if (x.afbijCol >= 0 && /^af/i.test(String(row[x.afbijCol]))) return -Math.abs(a);
-      return a;
-    }
-  }
-  return NaN;
-}
-
-function readStatementRows(text, account) {
-  const cells = parseCsv(text);
-  let header = null;
-  for (const r of cells) if (r.some(c => /^(datum|transactiedatum|valutadatum|date|transaction date|posted|booking|amount|bedrag|omschrijving|description|debit|credit)$/i.test(String(c).trim()))) { header = r; break; }
-  let skipped = 0;
-  const rows = [];
-  const x = header ? csvIndexes(header) : null;
-  if (!x || x.dateCol < 0 || (x.amountCol < 0 && x.debitCol < 0 && x.creditCol < 0 && x.afbijCol < 0)) return { rows: [], skipped: cells.length };
-  const amountCols = [x.amountCol, x.debitCol, x.creditCol].filter(i => i >= 0);
-  const decimal = detectDecimal(cells.filter(r => r !== header).flatMap(r => amountCols.map(i => r[i])));
-  cells.forEach(r => {
-    if (header && r === header) return;
-    const date = toIsoDate(r[x.dateCol]);
-    const amount = rowAmount(r, x, decimal);
-    if (!date || Number.isNaN(amount)) { skipped++; return; }
-    rows.push({ date, amount, payee: String(r[x.descCol >= 0 ? x.descCol : 0] || 'Unknown').replace(/^"|"$/g, '').trim().slice(0, 200) || 'Unknown' });
-  });
-  return { rows, skipped };
-}
-
-function detectRecurring(txs, account) {
-  const groups = new Map();
-  txs.forEach(t => { const k = `${normPayee(t.payee)}|${Math.abs(t.amount).toFixed(2)}`; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(t); });
-  const tracked = new Set(DB.recurring.filter(r => r.currency === account.currency).map(r => `${normPayee(r.name)}|${Math.abs(Number(r.amount)).toFixed(2)}`));
-  const suggested = [];
-  groups.forEach(list => {
-    if (list.length < 2) return;
-    list.sort((a, b) => a.date < b.date ? -1 : 1);
-    const gaps = [];
-    for (let i = 1; i < list.length; i++) gaps.push((parseDate(list[i].date) - parseDate(list[i - 1].date)) / 86400000);
-    const med = median(gaps), reg = list.length === 2 ? 1 : 1 - Math.min(1, stdev(gaps) / med);
-    const cadence = med >= 27 && med <= 31 ? 'monthly' : med >= 6 && med <= 8 ? 'weekly' : med >= 340 && med <= 380 ? 'yearly' : null;
-    if (!cadence || reg < 0.5) return;
-    const last = list[list.length - 1];
-    const amount = Math.abs(last.amount);
-    if (tracked.has(`${normPayee(last.payee)}|${amount.toFixed(2)}`)) return;
-    suggested.push({
-      payee: last.payee, amount,
-      kind: last.amount > 0 ? 'salary' : 'direct_debit',
-      cadence,
-      day: Number(last.date.slice(8, 10)),
-      nextDue: iso(addDays(parseDate(last.date), Math.round(med))),
-      count: list.length, regularity: reg
-    });
-  });
-  suggested.sort((a, b) => b.count - a.count || b.regularity - a.regularity);
-  return suggested;
-}
-
-function detectAnomalies(txs, account) {
-  const anom = [];
-  const prevPayees = new Set(DB.transactions.filter(t => t.account_id === account.id).map(t => normPayee(t.name)));
-  const outs = txs.filter(t => t.amount < 0 && Math.abs(t.amount) >= 5);
-  const med = median(outs.length ? outs.map(o => Math.abs(o.amount)) : [0]);
-  outs.forEach(o => {
-    const a = Math.abs(o.amount);
-    if (a >= Math.max(med * 4, 250)) {
-      const hint = med > 0 ? `about ${Math.round(a / med)}× your typical outgoings` : 'an unusually large outgoing';
-      anom.push({ tag: 'Unusual amount', text: `${fmt(a, account.currency)} paid to "${o.payee}" on ${o.date} (${hint}).` });
-    }
-  });
-  const seenNow = new Set();
-  txs.forEach(t => {
-    const k = normPayee(t.payee);
-    if (!k) return;
-    if (!prevPayees.has(k) && !seenNow.has(k)) anom.push({ tag: 'New payee', text: `"${t.payee}" did not appear in earlier statements for ${account.name} (${fmt(Math.abs(t.amount), account.currency)} on ${t.date}).` });
-    seenNow.add(k);
-  });
-  const groups = new Map();
-  txs.forEach(t => { const k = `${normPayee(t.payee)}|${Math.abs(t.amount).toFixed(2)}`; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(t); });
-  groups.forEach(list => {
-    if (list.length < 3) return;
-    list.sort((a, b) => a.date < b.date ? -1 : 1);
-    const gaps = [];
-    for (let i = 1; i < list.length; i++) gaps.push((parseDate(list[i].date) - parseDate(list[i - 1].date)) / 86400000);
-    const med = median(gaps);
-    const cad = med >= 27 && med <= 31 ? 'monthly' : med >= 6 && med <= 8 ? 'weekly' : med >= 340 && med <= 380 ? 'yearly' : null;
-    if (!cad) return;
-    gaps.forEach((g, i) => { if (g > med * 1.5 + 3) anom.push({ tag: 'Irregular', text: `"${list[0].payee}" (${fmt(Math.abs(list[0].amount), account.currency)}) had a gap between ${list[i].date} and ${list[i + 1].date} — expected roughly every ${Math.round(med)} days.` }); });
-  });
-  return anom;
-}
-
-function renderStmtAccountOptions(selectedId) {
-  const sel = $('sAccountSel');
-  const list = DB.accounts || [];
-  sel.innerHTML = list.map(a => `<option value="${esc(a.id)}">${esc(a.name)} · ${esc(a.currency)}</option>`).join('');
-  sel.value = selectedId || (list[0] && list[0].id) || '';
-}
-
-function applyStmtAccountState() {
-  $('sNoAcc').hidden = !!statementAccount;
-  $('sZone').classList.toggle('off', !statementAccount);
-}
-
-function openStatementsPage(account) {
-  renderStmtAccountOptions(account ? account.id : (statementAccount ? statementAccount.id : ''));
-  statementAccount = (DB.accounts || []).find(a => a.id === $('sAccountSel').value) || null;
-  applyStmtAccountState();
-  switchStmtTab('import');
-  $('stmtStage').hidden = false;
-  resetStatementPage();
-  switchView('statements');
-}
-
-function switchStmtTab(tab) {
-  document.querySelectorAll('[data-stmt-tab]').forEach(b => b.classList.toggle('active', b.dataset.stmtTab === tab));
-  $('stmtImportPanel').hidden = tab !== 'import';
-  $('stmtHistoryPanel').hidden = tab !== 'history';
-  if (tab === 'history') renderStatementHistory();
-}
-
-function resetStatementPage() {
-  sCsvText = '';
-  stmtPreview = null;
-  stmtCats = [];
-  stmtKeep = [];
-  const file = $('sFile');
-  if (file) file.value = '';
-  $('sZone').classList.remove('done');
-  $('sFileMain').textContent = 'Choose a CSV statement file';
-  $('sFileMeta').textContent = 'or drag & drop it here — CSV with headers: Date, Description, Amount';
-  $('sPreview').innerHTML = '';
-}
-
-const sizeText = b => b < 1024 ? `${b} B` : b < 1048576 ? `${(b / 1024).toFixed(1)} KB` : `${(b / 1048576).toFixed(1)} MB`;
-
-const txKey = (date, signedAmount, name) => `${date}|${Math.round(signedAmount * 100)}|${normPayee(name)}`;
-
-function existingTxSet() {
-  const s = new Set();
-  (DB.transactions || []).forEach(t => s.add(txKey(t.occurred_on, t.transaction_type === 'expense' ? -Number(t.amount) : Number(t.amount), t.name)));
-  return s;
-}
-
-function stmtSaveLabel() {
-  const kept = stmtPreview && stmtPreview.rows.filter((r, i) => stmtKeep[i] && stmtKeep[i].keep).length;
-  const btn = $('sSave');
-  if (btn && kept != null) btn.textContent = `Save ${kept} transaction${kept === 1 ? '' : 's'} →`;
-}
-
-function renderStatementPreview(text, name, size) {
-  const pane = $('sPreview');
-  const { rows, skipped } = readStatementRows(text, statementAccount);
-  $('sFileMain').textContent = name;
-  $('sFileMeta').textContent = `${sizeText(size)} · parsed ${rows.length} transaction${rows.length === 1 ? '' : 's'}`;
-  $('sZone').classList.add('done');
-  if (!rows.length) {
-    stmtPreview = null;
-    stmtCats = [];
-    stmtKeep = [];
-    pane.innerHTML = '<div class="preview-warn">No transactions could be read. Expected CSV columns: <b>Date, Description, Amount</b> — one row per transaction, <b>Amount</b> signed (negative = debits, positive = credits). Debit/Credit column layouts, Dutch (Af/Bij, €) and semicolon-separated exports are understood too.</div>';
-    return;
-  }
-  stmtPreview = { rows, skipped };
-  stmtCats = rows.map(() => '');
-  const existing = existingTxSet();
-  const keys = rows.map(r => txKey(r.date, r.amount, r.payee));
-  const counts = {};
-  keys.forEach(k => { counts[k] = (counts[k] || 0) + 1; });
-  stmtKeep = rows.map((r, i) => {
-    r._i = i;
-    const dx = keys[i];
-    const dup = existing.has(dx) || counts[dx] > 1;
-    return { keep: !existing.has(dx), dup, repeat: !existing.has(dx) && counts[dx] > 1 };
-  });
-  rows.forEach((r, i) => r._i = i);
-  const total = rows.reduce((a, r) => a + r.amount, 0);
-  const nDup = stmtKeep.filter(x => x.dup).length;
-  const nNew = rows.length - nDup;
-  const body = rows.map((r, i) => `
-    <tr${stmtKeep[i].dup ? ' class="dup-row"' : ''}>
-      <td class="cell-keep"><input type="checkbox" data-keep="${i}" aria-label="Save ${esc(r.payee)}"${stmtKeep[i].keep ? ' checked' : ''} /></td>
-      <td class="nowrap">${esc(r.date)}</td>
-      <td>${esc(r.payee)}${stmtKeep[i].repeat ? '<span class="dup-tag repeat">repeated in file</span>' : stmtKeep[i].dup ? '<span class="dup-tag">already imported</span>' : '<span class="dup-tag new">new</span>'}</td>
-      <td class="num">${fmt(r.amount, statementAccount.currency, 2)}</td>
-      <td class="cat"><select class="cat-select" data-idx="${i}" aria-label="Category for ${esc(r.payee)}">${categoryOptions(categorise(r.payee))}</select></td>
-    </tr>`).join('');
-  pane.innerHTML = `
-    <div class="preview-chips">
-      <span class="preview-chip">Period <b>${rows[0].date} → ${rows[rows.length - 1].date}</b></span>
-      <span class="preview-chip">Net <b>${fmt(total, statementAccount.currency)}</b></span>
-      <span class="preview-chip">${rows.length} read</span>
-      ${nDup ? `<span class="preview-chip warn">${nDup} duplicate${nDup === 1 ? '' : 's'} unselected — ${nNew} will be added</span>` : `<span class="preview-chip">${nNew} new</span>`}
-      ${skipped ? `<span class="preview-chip warn">${skipped} row${skipped === 1 ? '' : 's'} skipped</span>` : ''}
-    </div>
-    <p class="imp-hint">Duplicate rows (same date, amount and description — already in your data or repeated in this file) are unselected by default. Tick any row you still want to add; untick to exclude.</p>
-    <div class="preview-table-wrap"><table class="preview-table"><thead><tr><th class="cell-keep">Save?</th><th>Date</th><th>Description</th><th class="num">Amount</th><th>Category</th></tr></thead><tbody>${body}</tbody></table></div>
-    <div class="stmt-actions">
-      <button class="save-button" id="sSave" disabled></button>
-      <button class="ghost-button" id="sReset" type="button">Clear</button>
-    </div>`;
-  pane.querySelectorAll('[data-idx]').forEach(sel => sel.onchange = () => { stmtCats[Number(sel.dataset.idx)] = sel.value; });
-  pane.querySelectorAll('[data-keep]').forEach(cb => cb.onchange = () => {
-    stmtKeep[Number(cb.dataset.keep)].keep = cb.checked;
-    stmtSaveLabel();
-  });
-  $('sSave').disabled = false;
-  stmtSaveLabel();
-  $('sSave').onclick = runStatementAnalysis;
-  $('sReset').onclick = resetStatementPage;
-}
-
-async function runStatementAnalysis() {
-  const btn = $('sSave');
-  if (!statementAccount || !stmtPreview || !stmtPreview.rows.length) return toast('Choose a CSV statement file first.');
-  const kept = stmtPreview.rows.filter((r, i) => stmtKeep[i] && stmtKeep[i].keep);
-  const excluded = stmtPreview.rows.length - kept.length;
-  if (!kept.length) return toast('No rows are selected to save — tick the ones to import.');
-  const { skipped } = stmtPreview;
-  kept.sort((a, b) => a.date < b.date ? -1 : 1);
-  const suggestions = detectRecurring(kept, statementAccount);
-  const anomalies = detectAnomalies(kept, statementAccount);
-  btn.disabled = true;
-  const orig = btn.textContent;
-  btn.textContent = 'Saving…';
-  try {
-    const batch = kept.map(r => ({
-      account_id: statementAccount.id,
-      name: r.payee.slice(0, 200),
-      amount: Math.abs(r.amount),
-      currency: statementAccount.currency,
-      transaction_type: r.amount < 0 ? 'expense' : 'income',
-      category: stmtCats[r._i] || categorise(r.payee),
-      occurred_on: r.date,
-      is_imported: true,
-      verification_status: 'verified'
-    }));
-    try {
-      await dbBulkAdd('transactions', batch);
-    } catch (err) {
-      if (stmtPreview) { btn.disabled = false; btn.textContent = orig; }
-      return toast(`Could not save statement transactions: ${err.message || err}`);
-    }
-    stmtPreview = null;
-    stmtCats = [];
-    stmtKeep = [];
-    $('stmtStage').hidden = true;
-    toast(`Imported ${kept.length} transaction${kept.length === 1 ? '' : 's'}${excluded ? ` · ${excluded} duplicate${excluded === 1 ? '' : 's'} skipped` : ''}${skipped ? ` · ${skipped} row${skipped === 1 ? '' : 's'} skipped` : ''}.`);
-    await refresh();
-    renderStatementResults({ rows: kept, skipped, excluded, suggestions, anomalies });
-  } finally {
-    if (stmtPreview) { btn.disabled = false; btn.textContent = orig; }
-  }
-}
-
-function renderStatementResults({ rows, skipped, excluded, suggestions, anomalies }) {
-  const first = rows[0].date, last = rows[rows.length - 1].date;
-  const total = rows.reduce((a, r) => a + r.amount, 0);
-  
-  // Calculate spending breakdown by category
-  const byCategory = {};
-  rows.forEach(r => {
-    const cat = stmtCats[r._i] || categorise(r.payee);
-    if (r.amount < 0) {
-      if (!byCategory[cat]) byCategory[cat] = { total: 0, count: 0 };
-      byCategory[cat].total += Math.abs(r.amount);
-      byCategory[cat].count++;
-    }
-  });
-  
-  const catBreakdown = Object.entries(byCategory).sort((a, b) => b[1].total - a[1].total).slice(0, 5);
-  const catHtml = catBreakdown.length ? catBreakdown.map(([cat, info]) => 
-    `<div class="imp-cat-row"><strong>${esc(cat)}</strong><span>${fmt(info.total, statementAccount.currency)} · ${info.count} transaction${info.count === 1 ? '' : 's'}</span></div>`
-  ).join('') : '<p class="imp-hint">No expenses in this statement.</p>';
-  
-  const sugHtml = suggestions.length
-    ? suggestions.map((s, i) => `
-      <div class="imp-item">
-        <div><b>${esc(s.payee)}</b><small> · ${s.count} occurrence${s.count === 1 ? '' : 's'} · ${Math.round(s.regularity * 100)}% regular</small></div>
-        <span class="imp-tag ${s.kind}">${s.kind === 'salary' ? 'Salary' : 'Debit'}</span>
-        <span class="imp-tag ${s.cadence}">${s.cadence}</span>
-        <span class="imp-hint">${fmt(s.amount, statementAccount.currency)} · next ~${s.nextDue}</span>
-        <button class="add-mini" data-add-sug="${i}">Review ➜</button>
-      </div>`).join('')
-    : '<p class="imp-hint">No regular patterns found. Detection needs at least 2 occurrences of the same payee + amount at a steady cadence (weekly / monthly / yearly).</p>';
-  const anomHtml = anomalies.length
-    ? anomalies.map(a => `<div class="imp-item"><span class="imp-tag bad">${esc(a.tag)}</span><div style="flex:1">${esc(a.text)}</div></div>`).join('')
-    : '<p class="imp-hint">No anomalies detected in this statement.</p>';
-  $('sPreview').innerHTML = `
-    <div class="preview-ok">✓ Saved — ${rows.length} transaction${rows.length === 1 ? '' : 's'} imported into ${esc(statementAccount.name)}${excluded ? ` · ${excluded} duplicate${excluded === 1 ? '' : 's'} skipped` : ''}.</div>
-    <div class="imp-summary">
-      <div class="imp-stat"><b>${rows.length}</b><span>Transactions</span></div>
-      <div class="imp-stat"><b>${first} → ${last}</b><span>Period</span></div>
-      <div class="imp-stat"><b>${fmt(total, statementAccount.currency)}</b><span>Net movement</span></div>
-      <div class="imp-stat"><b>${skipped + excluded}</b><span>Not added</span></div>
-    </div>
-    <div class="imp-block"><h4>Spending breakdown</h4>${catHtml}</div>
-    <div class="stmt-done">
-      <button class="ghost-button" id="sAgain" type="button">Import another statement</button>
-      <button class="save-button" id="sDone" type="button">Back to accounts →</button>
-    </div>
-    <div class="imp-block"><h4>Suggested recurring payments</h4>${sugHtml}</div>
-    <div class="imp-block"><h4>Anomalies flagged</h4>${anomHtml}</div>`;
-  $('sPreview').querySelectorAll('[data-add-sug]').forEach(btn => btn.onclick = () => {
-    const s = suggestions[Number(btn.dataset.addSug)];
-    if (s) addSuggestionToRecurring(s, statementAccount);
-  });
-  $('sAgain').onclick = () => { $('stmtStage').hidden = false; resetStatementPage(); };
-  $('sDone').onclick = () => switchView('manage');
-}
-
-/* --------------------------- statement history --------------------------- */
-
-function histRows() {
-  const accName = new Map((DB.accounts || []).map(a => [a.id, a.name]));
-  return (DB.transactions || [])
-    .filter(t => t.is_imported)
-    .map(t => ({
-      id: t.id,
-      date: t.occurred_on,
-      name: t.name,
-      amount: Number(t.amount),
-      type: t.transaction_type,
-      currency: t.currency,
-      category: t.category || 'uncategorised',
-      accountId: t.account_id,
-      account: accName.get(t.account_id) || '—'
-    }));
-}
-
-function histMatches(t) {
-  if (histAccount !== 'all' && t.accountId !== histAccount) return false;
-  if (histCategory !== 'all' && t.category !== histCategory) return false;
-  if (histQ) {
-    const hay = [t.name, t.date, t.category, t.account, t.amount.toFixed(2), t.type].join(' ').toLowerCase();
-    if (!hay.includes(histQ)) return false;
-  }
-  return true;
-}
-
-function histCompare(a, b) {
-  const k = histSort.key;
-  let x = a[k], y = b[k];
-  if (k === 'amount') { x = a.type === 'expense' ? -x : +x; y = b.type === 'expense' ? -y : +y; }
-  else { x = String(x).toLowerCase(); y = String(y).toLowerCase(); }
-  return x < y ? -histSort.dir : x > y ? histSort.dir : 0;
-}
-
-const histKey = r => txKey(r.date, r.type === 'expense' ? -r.amount : r.amount, r.name);
-
-function histDupCounts(rows) {
-  const counts = new Map();
-  rows.forEach(r => { const k = histKey(r); counts.set(k, (counts.get(k) || 0) + 1); });
-  return counts;
-}
-
-// The rows the current filters show, including "Only duplicates".
-function histVisible(all = histRows(), dupCount = histDupCounts(all)) {
-  return all.filter(r => histMatches(r) && (!histDupOnly || dupCount.get(histKey(r)) > 1));
-}
-
-function renderStatementHistory() {
-  const all = histRows();
-  const dupCount = histDupCounts(all);
-  const rows = histVisible(all, dupCount).sort(histCompare);
-  // Bulk actions must never reach a row the filters hide.
-  const shown = new Set(rows.map(r => r.id));
-  histSel.forEach(id => { if (!shown.has(id)) histSel.delete(id); });
-  const pos = $('histWrap') ? $('histWrap').scrollTop : 0;
-
-  const accSel = $('hAccount'), catSel = $('hCategory');
-  accSel.innerHTML = '<option value="all">All accounts</option>' + (DB.accounts || []).map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('');
-  accSel.value = histAccount;
-  if (accSel.value !== histAccount) { histAccount = 'all'; accSel.value = 'all'; }
-  catSel.innerHTML = '<option value="all">All categories</option>' + CATEGORIES.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
-  catSel.value = histCategory;
-  if (catSel.value !== histCategory) { histCategory = 'all'; catSel.value = 'all'; }
-
-  if ($('hBulkCat')) histBulkCat = $('hBulkCat').value;
-  const arrow = k => (histSort.key === k ? (histSort.dir > 0 ? ' ▲' : ' ▼') : '');
-  const sortBtn = (k, label) => `<button class="sort-btn" data-sort="${k}" type="button">${label}${arrow(k)}</button>`;
-  $('histHead').innerHTML = `<tr>
-    <th class="col-check"><input type="checkbox" id="hSelAll" data-selall aria-label="Select all rows"${rows.length && rows.every(r => histSel.has(r.id)) ? ' checked' : ''} /></th>
-    <th>${sortBtn('date', 'Date')}</th>
-    <th>${sortBtn('name', 'Description')}</th>
-    <th class="num">${sortBtn('amount', 'Amount')}</th>
-    <th>${sortBtn('category', 'Category')}</th>
-    <th>${sortBtn('account', 'Account')}</th>
-  </tr>`;
-  $('histBody').innerHTML = rows.length
-    ? rows.map(t => `<tr ${histSel.has(t.id) ? 'class="sel"' : ''}>
-      <td class="col-check"><input type="checkbox" data-sel="${t.id}" aria-label="Select ${esc(t.name)}"${histSel.has(t.id) ? ' checked' : ''} /></td>
-      <td class="nowrap">${esc(t.date)}</td>
-      <td>${esc(t.name)}${dupCount.get(txKey(t.date, t.type === 'expense' ? -t.amount : t.amount, t.name)) > 1 ? ' <span class="dup-tag">duplicate</span>' : ''}</td>
-      <td class="num">${fmt(t.type === 'expense' ? -t.amount : t.amount, t.currency, 2)}</td>
-      <td class="cat"><select class="cat-select" data-cat-id="${t.id}" aria-label="Category for ${esc(t.name)}">${categoryOptions(t.category)}</select></td>
-      <td>${esc(t.account)}</td>
-    </tr>`).join('')
-    : `<tr><td colspan="6" class="imp-hint">${all.length ? 'No transactions match the current filters.' : 'No imported statements yet — use “Import new statement” above.'}</td></tr>`;
-  $('hDupOnly').checked = histDupOnly;
-
-  const selN = [...histSel].filter(id => all.some(r => r.id === id)).length;
-  $('histToolbar').hidden = selN === 0;
-  if (selN > 0) {
-    $('histToolbar').innerHTML = `<span class="imp-hint"><b>${selN}</b> selected</span>
-      <select class="cat-select" id="hBulkCat" aria-label="Category for selected rows">${categoryOptions(histBulkCat)}</select>
-      <button class="save-button" data-bulk-apply type="button">Apply</button>
-      <button class="ghost-button danger" data-del type="button">Delete</button>
-      <button class="ghost-button" data-bulk-clear type="button">Clear selection</button>`;
-  }
-  $('histCount').textContent = `Showing ${rows.length} of ${all.length} imported transaction${all.length === 1 ? '' : 's'}. Click a column header to sort or pick rows to bulk-update their category or delete them.`;
-  $('histWrap').scrollTop = pos;
-}
-
-async function saveCategory(id, cat) {
-  const row = (DB.transactions || []).find(t => t.id === id);
-  if (!row || row.category === cat) return;
-  try {
-    await dbUpdate('transactions', id, { category: cat });
-  } catch (err) {
-    return toast('Could not update category: ' + (err.message || err));
-  }
-  row.category = cat;
-  toast('Category updated.');
-  renderStatementHistory();
-}
-
-/* ------------------------------------- AI category suggestions */
-
-let aiCat = { busy: false, note: '', rows: [] };
-
-async function invokeAI(name, body) {
-  const token = auth.currentUser ? await auth.currentUser.getIdToken() : null;
-  let res;
-  try {
-    res = await fetch(`/api/${name}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      body: JSON.stringify(body),
-    });
-  } catch (err) {
-    throw new Error('Network error reaching the AI endpoint.');
-  }
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data && typeof data.error === 'string' ? data.error : `The AI endpoint returned HTTP ${res.status}.`);
-  return data;
-}
-
-async function invokeFn(name, body) {
-  return invokeAI(name, body);
-}
-
-const AI_CAT_CAP = 150;
-
-function aiCatSigned(t) { return t.type === 'expense' ? -t.amount : t.amount; }
-
-async function runAISuggestions() {
-  if (aiCat.busy) return;
-  const candidates = histVisible();
-  if (!candidates.length) return toast('No transactions match the current filters — adjust the filters or search first.');
-  const send = candidates.slice(0, AI_CAT_CAP).map((t, i) => ({
-    label: 'R' + i, id: t.id, name: t.name, date: t.date,
-    amount: aiCatSigned(t), currency: t.currency, account: t.account
-  }));
-  const btn = $('btnAISuggest');
-  btn.disabled = true;
-  btn.textContent = 'Thinking…';
-  aiCat.busy = true;
-  try {
-    const data = await invokeFn('categorise', { rows: send, categories: CATEGORIES });
-    const byLabel = new Map((data.suggestions || []).map(s => [s.id, s.category]));
-    aiCat.rows = send.map(s => ({
-      ...s,
-      current: (DB.transactions || []).find(x => x.id === s.id)?.category || 'uncategorised',
-      suggested: byLabel.get(s.label) || null
-    }));
-    const note = data.submitted < candidates.length
-      ? `You have ${candidates.length} matching transactions — suggestions cover the first ${data.submitted}. Narrow the filters (e.g. category = uncategorised) to review the rest.`
-      : `${data.matched} of ${data.submitted} lines classified. Payee names and amounts were sent to your configured AI provider.`;
-    renderAICatPanel(note);
-  } catch (err) {
-    toast('AI suggestions failed: ' + (err.message || err));
-  } finally {
-    aiCat.busy = false;
-    btn.disabled = false;
-    btn.textContent = '✦ AI suggest categories';
-  }
-}
-
-function aiCatRowHtml(r) {
-  const changed = r.suggested && r.suggested !== r.current;
-  const tag = changed
-    ? `<span class="imp-tag new">suggest ${esc(r.suggested)}</span>`
-    : r.suggested === r.current
-      ? '<span class="imp-tag">matches</span>'
-      : '<span class="imp-tag">no suggestion</span>';
-  return `<div class="cat-row ai-cat-row">
-      ${tag}
-      <div class="cat-meta">
-        <b>${esc(r.name)}</b>
-        <small>${esc(r.date)} · ${fmt(aiCatSigned(r), r.currency, 2)} · ${esc(r.account)} · was <b>${esc(r.current)}</b></small>
-      </div>
-      <select class="cat-select" data-ai-cat="${r.id}" aria-label="Category for ${esc(r.name)}">${categoryOptions(r.suggested || r.current)}</select>
-      <div class="m-actions">
-        <button class="save-button" data-ai-apply="${r.id}">Apply</button>
-        <button class="ghost-button" data-ai-drop="${r.id}" title="Remove from list">✕</button>
-      </div>
-    </div>`;
-}
-
-function renderAICatPanel(note) {
-  const panel = $('aiCatPanel');
-  if (!aiCat.rows.length) { panel.hidden = true; panel.innerHTML = ''; return; }
-  aiCat.note = note != null ? note : aiCat.note;
-  const changed = aiCat.rows.filter(r => r.suggested && r.suggested !== r.current).length;
-  panel.hidden = false;
-  panel.innerHTML = `
-    <div class="ai-cat-head">
-      <div>
-        <b>AI category suggestions · review before applying</b>
-        <p class="imp-hint">${esc(aiCat.note)} Each row has a suggestion in the dropdown — you can adjust it. Nothing is saved until you press Apply.</p>
-      </div>
-      <div class="m-actions">
-        <button class="save-button" data-ai-apply-all>Apply all${changed ? ` (${changed})` : ''}</button>
-        <button class="ghost-button danger" data-ai-discard>Discard</button>
-      </div>
-    </div>
-    <div class="cat-review">${aiCat.rows.map(aiCatRowHtml).join('')}</div>`;
-  panel.querySelectorAll('[data-ai-apply]').forEach(b => b.onclick = () => applyAICategory(b.dataset.aiApply));
-  panel.querySelectorAll('[data-ai-drop]').forEach(b => b.onclick = () => dropAICategory(b.dataset.aiDrop));
-  if (panel.querySelector('[data-ai-apply-all]')) panel.querySelector('[data-ai-apply-all]').onclick = applyAllAICategories;
-  panel.querySelector('[data-ai-discard]').onclick = () => { aiCat.rows = []; renderAICatPanel(); };
-}
-
-async function applyAICategory(id) {
-  const sel = $('aiCatPanel').querySelector(`[data-ai-cat="${id}"]`);
-  const cat = sel ? sel.value : null;
-  if (!cat) return toast('Pick a category first.');
-  try {
-    await dbUpdate('transactions', id, { category: cat });
-  } catch (err) {
-    return toast('Could not update category: ' + (err.message || err));
-  }
-  const t = (DB.transactions || []).find(x => x.id === id);
-  if (t) t.category = cat;
-  aiCat.rows = aiCat.rows.filter(r => r.id !== id);
-  toast(`Category updated → ${cat}.`);
-  renderAICatPanel();
-  renderStatementHistory();
-}
-
-function dropAICategory(id) {
-  aiCat.rows = aiCat.rows.filter(r => r.id !== id);
-  renderAICatPanel();
-}
-
-async function applyAllAICategories() {
-  const rows = aiCat.rows;
-  if (!rows.length) return;
-  const picks = rows.map(r => {
-    const sel = $('aiCatPanel').querySelector(`[data-ai-cat="${r.id}"]`);
-    return { id: r.id, cat: sel ? sel.value : r.current };
-  });
-  const changed = picks.filter(p => p.cat !== ((DB.transactions || []).find(x => x.id === p.id)?.category || 'uncategorised'));
-  if (!changed.length) return toast('Nothing to apply — the suggested categories match what is already saved.');
-  let ok = 0;
-  await Promise.all(changed.map(async p => {
-    try {
-      await dbUpdate('transactions', p.id, { category: p.cat });
-      const t = (DB.transactions || []).find(x => x.id === p.id);
-      if (t) t.category = p.cat;
-      ok++;
-    } catch (err) { /* skip failed rows */ }
-  }));
-  toast(`Applied suggestions to ${ok} transaction${ok === 1 ? '' : 's'}.`);
-  aiCat.rows = [];
-  renderAICatPanel();
-  renderStatementHistory();
-}
-
-async function applyBulkCategory() {
-  const cat = $('hBulkCat') ? $('hBulkCat').value : '';
-  const ids = [...histSel];
-  if (!ids.length) return;
-  if (!cat) return toast('Pick a category first.');
-  try {
-    await Promise.all(ids.map(id => dbUpdate('transactions', id, { category: cat })));
-  } catch (err) {
-    return toast('Bulk update failed: ' + (err.message || err));
-  }
-  toast(`Updated ${ids.length} transaction${ids.length === 1 ? '' : 's'} to ${cat}.`);
-  histSel.clear();
-  await refresh();
-  renderStatementHistory();
-}
-
-async function applyBulkDelete() {
-  const ids = [...histSel];
-  if (!ids.length) return;
-  const n = ids.length;
-  const all = histRows();
-  const total = histDupCounts(all);
-  const picked = histDupCounts(all.filter(r => histSel.has(r.id)));
-  const wiped = [...picked].filter(([k, c]) => c > 1 && c === total.get(k)).length;
-  const warning = wiped ? ` This removes every copy of ${wiped} duplicated transaction${wiped === 1 ? '' : 's'}, not just the extras. Untick one copy of each to keep it.` : '';
-  if (!confirm(`Delete ${n} imported transaction${n === 1 ? '' : 's'} permanently?${warning} This cannot be undone.`)) return;
-  try {
-    await dbBulkDelete('transactions', ids);
-  } catch (err) {
-    return toast('Delete failed: ' + (err.message || err));
-  }
-  toast(`Deleted ${n} transaction${n === 1 ? '' : 's'}.`);
-  histSel.clear();
-  await refresh();
-  renderStatementHistory();
-}
-
-function addSuggestionToRecurring(sug, account) {
-  editing = { kind: null, id: null, row: null };
-  $('recurringModalTitle').textContent = 'Add scheduled payment (from statement)';
-  $('rName').value = sug.payee;
-  $('rKind').value = sug.kind;
-  $('rAmount').value = sug.amount.toFixed(2);
-  $('rCurrency').innerHTML = '<option value="EUR">EUR (€)</option><option value="GBP">GBP (£)</option><option value="USD">USD ($)</option>';
-  $('rCurrency').value = account.currency;
-  $('rAccount').innerHTML = accountOptions(account.id);
-  $('rAccount').value = account.id;
-  $('rNotes').value = `Suggested from a statement import · detected ${sug.cadence === 'monthly' ? 'monthly' : `${sug.cadence} (kept as monthly)`}`;
-  $('rActive').checked = true;
-  onRecurringAccountChange();
-  openModal('recurringModal');
-}
-
 /* ----------------------------------------------------------- actions */
 
 async function setVerified(kind, row) {
@@ -2089,7 +942,7 @@ async function setVerified(kind, row) {
   } catch (err) {
     return toast(`Could not verify: ${err.message || err}`);
   }
-  toast('Marked as verified.');
+  toast('Now counted in your totals.');
   await refresh();
 }
 
@@ -2121,7 +974,7 @@ function render() {
   renderOverview();
   renderCashflow();
   renderManage();
-  if (DB.transactions && DB.transactions.length) renderSpending();
+  renderSnapshots();
 }
 
 /* ---------------------------------------------------------------- init */
@@ -2147,22 +1000,9 @@ async function init() {
 document.querySelectorAll('[data-view]').forEach(el => el.onclick = e => {
   e.preventDefault();
   const v = el.getAttribute('data-view');
-  if (v === 'statements') { openStatementsPage(); return; }
-  if (v === 'spending') { renderSpending(); }
-  switchView(v === 'cashflow' && el.tagName === 'BUTTON' ? 'cashflow' : v);
+  switchView(v);
 });
 
-document.querySelectorAll('.period-btn').forEach(btn => btn.onclick = () => {
-  spendingPeriod = Number(btn.dataset.period);
-  document.querySelectorAll('.period-btn').forEach(b => b.classList.toggle('active', b === btn));
-  renderSpending();
-});
-
-document.querySelectorAll('[data-more-nav]').forEach(btn => btn.onclick = () => {
-  const target = btn.dataset.moreNav;
-  if (target === 'statements') openStatementsPage();
-  else if (target === 'advice') switchView('advice');
-});
 $('btnExportBackup').onclick = exportBackup;
 $('btnRestoreBackup').onclick = importBackup;
 
@@ -2170,10 +1010,13 @@ document.querySelectorAll('.manage-tabs button').forEach(b => b.onclick = () => 
 $('btnAddAccount').onclick = () => openAccountModal();
 $('btnAddInvestment').onclick = () => { modalAddKind = 'investment'; openInvestmentModal(); };
 $('btnAddPension').onclick = () => { modalAddKind = 'pension'; openInvestmentModal(); };
-$('btnAddCategory').onclick = () => renderCategoryEditor(null);
 $('btnAddRecurring').onclick = () => openRecurringModal();
-$('btnAddRecurringTop').onclick = () => openRecurringModal();
-$('btnReview').onclick = () => switchView('manage');
+document.querySelectorAll('[data-new-snapshot]').forEach(b => b.onclick = openSnapshotForm);
+document.querySelectorAll('[data-download-snapshot]').forEach(b => b.onclick = downloadSnapshots);
+$('btnCopySnapshot').onclick = copySnapshots;
+$('snapFields').addEventListener('input', renderSnapshotFormTotal);
+$('snapForm').onsubmit = saveSnapshot;
+$('snapCancel').onclick = closeSnapshotForm;
 $('resetPassword').onclick = passwordResetRequestGate;
 $('signOut').onclick = async () => { await signOut(auth); window.location.reload(); };
 
@@ -2187,78 +1030,6 @@ $('saveRecurring').onclick = saveRecurring;
 
 $('aCountry').onchange = e => { const d = { NL: 'EUR', UK: 'GBP', Other: 'EUR' }[e.target.value]; if (d) $('aCurrency').value = d; };
 $('rAccount').onchange = onRecurringAccountChange;
-$('sFile').onchange = e => {
-  const f = e.target.files && e.target.files[0];
-  if (!f || !statementAccount) return;
-  const reader = new FileReader();
-  reader.onload = () => {
-    sCsvText = String(reader.result || '');
-    renderStatementPreview(sCsvText, f.name, f.size);
-  };
-  reader.readAsText(f);
-};
-(async () => {
-  const zone = $('sZone');
-  if (!zone || !window.DataTransfer) return;
-  const mark = on => zone.classList.toggle('dragover', on);
-  zone.addEventListener('dragover', e => { e.preventDefault(); mark(true); });
-  zone.addEventListener('dragleave', () => mark(false));
-  zone.addEventListener('drop', e => {
-    e.preventDefault();
-    mark(false);
-    const f = e.dataTransfer.files && e.dataTransfer.files[0];
-    if (!f) return;
-    try {
-      const dt = new DataTransfer();
-      dt.items.add(f);
-      $('sFile').files = dt.files;
-      $('sFile').dispatchEvent(new Event('change'));
-    } catch (_) { /* browser without DataTransfer — picker only */ }
-  });
-})();
-$('sBack').onclick = () => switchView('manage');
-$('sAccountSel').onchange = e => {
-  statementAccount = (DB.accounts || []).find(a => a.id === e.target.value) || null;
-  applyStmtAccountState();
-  if (stmtPreview) resetStatementPage();
-};
-$('hDupOnly').onchange = e => { histDupOnly = e.target.checked; renderStatementHistory(); };
-$('btnAISuggest').onclick = runAISuggestions;
-document.querySelectorAll('[data-stmt-tab]').forEach(b => b.onclick = () => switchStmtTab(b.dataset.stmtTab));
-$('hSearch').oninput = e => { histQ = (e.target.value || '').trim().toLowerCase(); renderStatementHistory(); };
-$('hAccount').onchange = e => { histAccount = e.target.value; renderStatementHistory(); };
-$('hCategory').onchange = e => { histCategory = e.target.value; renderStatementHistory(); };
-$('stmtHistoryPanel').addEventListener('change', e => {
-  if (e.target.matches('[data-sel]')) {
-    if (e.target.checked) histSel.add(e.target.dataset.sel); else histSel.delete(e.target.dataset.sel);
-    renderStatementHistory();
-  } else if (e.target.matches('[data-cat-id]')) {
-    saveCategory(e.target.dataset.catId, e.target.value);
-  }
-});
-$('stmtHistoryPanel').addEventListener('click', e => {
-  if (e.target.matches('[data-sort]')) {
-    const key = e.target.dataset.sort;
-    if (histSort.key === key) histSort.dir = -histSort.dir; else { histSort.key = key; histSort.dir = 1; }
-    renderStatementHistory();
-  } else if (e.target.matches('[data-selall]')) {
-    const on = e.target.checked;
-    histVisible().forEach(r => (on ? histSel.add(r.id) : histSel.delete(r.id)));
-    renderStatementHistory();
-  } else if (e.target.matches('[data-bulk-apply]')) {
-    applyBulkCategory();
-  } else if (e.target.matches('[data-bulk-clear]')) {
-    histSel.clear();
-    renderStatementHistory();
-  } else if (e.target.matches('[data-del]')) {
-    applyBulkDelete();
-  }
-});
-
-$('adviceAnalyse').onclick = startAdvice;
-$('adviceSend').onclick = () => sendAdvice();
-$('adviceInput').addEventListener('keydown', e => { if (e.key === 'Enter') sendAdvice(); });
-$('adviceRestart').onclick = () => { $('adviceMessages').replaceChildren(); startAdvice(); };
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./service-worker.js').catch(() => {});
 init();
