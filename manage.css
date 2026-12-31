@@ -5,19 +5,6 @@
 .tab-panel{padding:22px}
 [hidden]{display:none!important}
 
-/* -------- overview -------- */
-
-.currency-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px;margin:20px 0}
-.currency-card{background:#fffdf9;border:1px solid #e8e5dc;border-radius:12px;box-shadow:0 10px 30px rgba(44,54,48,.07);padding:18px}
-.currency-head{display:flex;align-items:center;gap:8px;margin-bottom:12px}
-.cc-flag{background:var(--green);color:#eaf6ee;font:700 10px "DM Mono";letter-spacing:.6px;border-radius:5px;padding:3px 6px}
-.cc-name{font-size:11px;color:#71807a;text-transform:uppercase;letter-spacing:.5px}
-.cc-net{font:600 26px Fraunces,serif;color:#22302c}
-.cc-net small{display:block;font:400 10px "DM Sans",sans-serif;color:#71807a;letter-spacing:.5px;text-transform:uppercase;margin-top:2px}
-.cc-lines{display:flex;justify-content:space-between;font-size:12px;color:#46534e;border-top:1px solid #f0efeb;margin-top:9px;padding-top:9px}
-.cc-lines b{font-weight:600;color:#22302c}
-.cc-lines .in{color:#1c7a53}
-
 /* -------- manage rows -------- */
 .manage-row{display:flex;align-items:center;gap:12px;padding:14px 2px;border-bottom:1px solid #f0efeb}
 .manage-row:last-child{border-bottom:0}
@@ -25,7 +12,7 @@
 .m-copy strong{display:block;font-size:13px}
 .m-copy small{font-size:11px;color:#71807a}
 .m-balance{font-weight:600;font-size:13px;white-space:nowrap}
-.m-balance.income{color:#1c7a53}
+
 .m-actions{display:flex;gap:6px}
 .m-actions button{border:0;background:#eef1ec;color:#46534e;border-radius:6px;padding:7px 10px;font:600 11px "DM Sans";cursor:pointer}
 .m-actions .verify{background:#dceee5;color:#1c644f}
@@ -42,23 +29,6 @@
 .provider-head{display:flex;justify-content:space-between;align-items:baseline;background:#f0eee7;border-radius:7px;padding:8px 12px;margin-bottom:4px}
 .provider-name{font:600 13px "DM Sans";color:#33443e}
 .provider-head small{font-size:10px;color:#71807a}
-
-/* -------- cash flow -------- */
-.proj-row{display:flex;align-items:center;gap:12px;padding:12px 2px;border-bottom:1px solid #f0efeb}
-.proj-row:last-child{border-bottom:0}
-.proj-cell{font-size:12px;color:#46534e;min-width:82px}
-.proj-cell b{display:block;font-size:13px;font-weight:600;color:#22302c}
-.proj-cell.warn b{color:#a4492f}
-.proj-flag{font-size:10px;font-weight:700;color:#fff;background:#a4492f;border-radius:8px;padding:3px 8px;white-space:nowrap}
-.proj-flag.good{background:#1c7a53}
-.rec-row{display:flex;align-items:center;gap:12px;padding:12px 2px;border-bottom:1px solid #f0efeb}
-.rec-row:last-child{border-bottom:0}
-.rec-kind{font-size:9px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;border-radius:3px;padding:3px 6px;white-space:nowrap}
-.rec-kind.salary{background:#dceee5;color:#1c644f}
-.rec-kind.direct_debit{background:#f7e7e2;color:#a4492f}
-.rec-kind.standing_order{background:#f0e7dc;color:#8a6534}
-.rec-kind.planned_payment{background:#e9ecf3;color:#4a5b7a}
-.rec-kind.off{opacity:.45}
 
 /* -------- modal forms -------- */
 .modal-backdrop{z-index:9}
@@ -77,7 +47,7 @@
 @media(max-width:700px){
   .manage-row{flex-wrap:wrap;gap:8px}
   .m-actions{margin-left:auto}
-  .currency-grid{grid-template-columns:1fr}
+
 }
 
 /* -------- category review -------- */
@@ -122,18 +92,6 @@
 
 /* ---- overview ---- */
 
-.currency-card{background:linear-gradient(160deg,#12100c,#0f0d09);border:1px solid #2e261a;box-shadow:0 12px 30px rgba(0,0,0,.42)}
-.cc-flag{background:linear-gradient(135deg,#dfb25c,#8a6a24);color:#1a1208}
-
-.cc-name{color:#8b7d62}
-.cc-net{color:#e9dfc6}
-.cc-net small{color:#8b7d62}
-.cc-lines{border-top-color:#2b2318}
-.cc-lines b{color:#e9dfc6}
-.cc-lines b small{color:#8b7d62}
-.cc-lines .in{color:#6ecfa0}
-.cc-lines .out{color:#ef8a6a}
-
 .net-worth-total{background:linear-gradient(135deg,#241312 0%,#16100c 45%,#1c0d0c 100%);border:1px solid #5a4030;
   box-shadow:0 18px 46px rgba(0,0,0,.6),inset 0 1px 0 rgba(230,74,46,.25);position:relative;overflow:hidden}
 .net-worth-total::before{content:"";position:absolute;left:0;right:0;top:0;height:3px;background:linear-gradient(90deg,#b62026,#dfb25c)}
@@ -147,7 +105,7 @@
 .m-copy strong{color:#e9dfc6}
 .m-copy small{color:#8b7d62}
 .m-balance{color:#e9dfc6}
-.m-balance.income{color:#6ecfa0}
+
 .m-actions button{background:#201a12;color:#c9b993}
 .m-actions button:hover{background:#2a2217}
 .m-actions .verify{background:rgba(63,158,120,.16);color:#7fd6a4}
@@ -162,20 +120,6 @@
 .provider-head{background:linear-gradient(90deg,rgba(223,178,92,.10),transparent);border-left:3px solid var(--blood)}
 .provider-name{color:#e0c06a}
 .provider-head small{color:#8b7d62}
-
-/* ---- cash flow ---- */
-.proj-row{border-bottom-color:#262014}
-.proj-cell{color:#a89a7e}
-.proj-cell b{color:#e9dfc6}
-.proj-cell.warn b{color:#ef8a6a}
-.proj-flag{background:#b62026}
-.proj-flag.good{background:#3f9e78}
-.rec-row{border-bottom-color:#262014}
-.rec-kind.salary{background:rgba(63,158,120,.15);color:#7fd6a4}
-.rec-kind.direct_debit{background:rgba(182,32,38,.16);color:#f0906b}
-.rec-kind.standing_order{background:rgba(223,178,92,.13);color:#e0c06a}
-.rec-kind.planned_payment{background:rgba(150,130,200,.15);color:#c3ace8}
-.rec-kind.off{opacity:.4}
 
 /* ---- modal forms ---- */
 .edit-grid input,.edit-grid select,.form-area input{color:#e9dfc6;background-color:#0d0b08;border-color:#4a3b26}

@@ -21,7 +21,6 @@ HappyWallet is a responsive web app (PWA) for bank accounts, investments and pen
 
 **Also**
 - Net worth in GBP using European Central Bank reference rates, stored with each snapshot so past totals never move
-- Three-month cash flow projection from salary, direct debits and other scheduled payments you enter
 - Backup and restore as a JSON file
 - Start fresh: after a backup, clear all history and balances but keep the list of accounts
 
@@ -43,7 +42,7 @@ Every stored document carries a `userId`, and Firestore rules enforce owner-only
 
 ## Earlier versions
 
-HappyWallet used to import CSV statements and had AI features behind Cloudflare Functions. Both were removed on 31 December 2026 in favour of snapshots. Transactions and categories saved before then are still in Firestore, and are included in backups, but the app no longer shows them. The `supabase/` folder is left over from the original Supabase backend.
+HappyWallet used to import CSV statements, project cash flow and have AI features. All were removed on 31 December 2026 in favour of snapshots; cash flow is planned to return in a new design. Transactions, categories and scheduled payments saved before then stay in Firestore and in backups until you use Start fresh.
 
 ## Running locally
 
