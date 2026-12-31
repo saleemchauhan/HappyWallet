@@ -226,6 +226,8 @@
 .snap-field .m-copy small{font-size:12px}
 .snap-input{display:flex;align-items:center;gap:8px;color:var(--muted)}
 .snap-input input{width:150px;border:1px solid #4a3b26;border-radius:5px;padding:11px;font:16px "DM Mono";text-align:right;background:#0d0b08;color:var(--bone);outline:none}
+.snap-input input{appearance:textfield;-moz-appearance:textfield}
+.snap-input input::-webkit-inner-spin-button,.snap-input input::-webkit-outer-spin-button{appearance:none;-webkit-appearance:none;margin:0}
 .snap-input input:focus{border-color:var(--gold);box-shadow:0 0 0 2px rgba(223,178,92,.18)}
 .snap-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:18px;color:var(--muted)}
 .snap-foot small{font-size:13px;margin-left:8px}
