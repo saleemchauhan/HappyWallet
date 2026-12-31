@@ -169,6 +169,7 @@
 .date-chip:focus-visible{outline:2px solid var(--bone);outline-offset:1px}
 .dash-head+.date-strip[hidden]+.net-worth-total{margin-top:22px}
 .dash-change{color:#d9c38c;font-size:15px}
+.dash-partial{color:#c9b993;font-size:13px;line-height:1.5}
 .dash-kinds{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;border-top:1px solid #4a3427;margin-top:14px;padding-top:14px}
 .dash-kinds span,.dash-kinds small{display:block;font-size:12px;color:#a89a7e}
 .dash-kinds b{display:block;font-size:18px;color:#f3e3bd;margin:3px 0}
@@ -198,6 +199,7 @@
 .dash-table .kind th{color:var(--gold);font-size:12px;font-weight:700;padding-top:20px}
 .dash-table .num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 .dash-table td.now{font-weight:700;color:var(--bone)}
+.dash-table td.carried{color:var(--muted);font-weight:400}
 .dash-table td.was{color:var(--muted)}
 .dash-table strong,.dash-table td small{display:block}
 .dash-table td small{color:var(--muted);font-size:12px;margin-top:2px}
@@ -226,6 +228,7 @@
 .snap-input input{width:150px;border:1px solid #4a3b26;border-radius:5px;padding:11px;font:16px "DM Mono";text-align:right;background:#0d0b08;color:var(--bone);outline:none}
 .snap-input input:focus{border-color:var(--gold);box-shadow:0 0 0 2px rgba(223,178,92,.18)}
 .snap-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:18px;color:var(--muted)}
+.snap-foot small{font-size:13px;margin-left:8px}
 .snap-foot b{font:600 22px Fraunces,serif;color:var(--bone);margin-left:6px}
 .ghost-button.danger{color:#f0906b;border-color:#5a2a20}
 @media(max-width:700px){

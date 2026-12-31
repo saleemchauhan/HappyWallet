@@ -28,8 +28,10 @@ Private, personal finance app for one person living across the UK and the Nether
 
 ### Snapshot form
 
-- Lists every bank account, investment and pension, filled in with the latest balances. Only the ones that moved need changing.
-- The date can be today or earlier. One snapshot per date: saving the same date again updates it. Accounts can be left blank on past dates, never on today's.
+- Lists every bank account, investment and pension with its last known balance and date. Every field is optional and starts blank; at least one must be filled in.
+- A blank account is not the same as 0. It uses its last known balance from an earlier snapshot or the `valuations` log, marked with that date. With no earlier balance it is shown as missing and left out of totals.
+- Carried balances are worked out when read, so adding or correcting an earlier snapshot updates later ones.
+- The date can be today or earlier. One snapshot per date: saving the same date again updates it.
 - Saving is all or nothing. The newest snapshot also updates the current balances and adds changed ones to the `valuations` log. Earlier dates never touch current balances.
 - Each snapshot keeps its own exchange rates and account names, so later edits, deletions and rate changes never alter it. Past dates use the European Central Bank (ECB) rates of that day.
 - A snapshot can be edited or deleted; current balances stay.
@@ -49,6 +51,7 @@ Private, personal finance app for one person living across the UK and the Nether
 
 ## The download for AI
 
+- Balances that were not updated are marked with the date they come from, and missing accounts are named as not included.
 - Markdown: latest balances, totals, changes, all snapshots, and values logged before the first snapshot.
 - Account numbers typed into names are taken out.
 
@@ -65,7 +68,7 @@ Every document has a `userId`, and `firestore.rules` allow only its owner to rea
 |---|---|---|
 | `accounts` | Bank accounts | name, institution, balance (null after Start fresh), country, currency, annual_interest_rate, rate_type, verification_status |
 | `investments` | Investments and pensions | name, provider, current_value (null after Start fresh), currency, market, div_yield, purchase_value, purchase_date, account_type (`investment` / `pension`), verification_status |
-| `snapshots` | Balances of every account on one day | taken_on, created_at, rates (eurPerGbp, usdPerGbp, date), items (entity_id, kind, name, provider, currency, value, interest_rate) |
+| `snapshots` | Balances of every account on one day | taken_on, created_at, rates (eurPerGbp, usdPerGbp, date), items (entity_id, kind, name, provider, currency, value, interest_rate), skipped (the accounts left blank, same fields without value), updated_at |
 | `valuations` | Value log | entity_type (`account` / `investment`), entity_id, value, recorded_on |
 | `recurring`, `transactions`, `hw_categories` | No longer used. Kept only so backup, restore and Start fresh handle old data | |
 
